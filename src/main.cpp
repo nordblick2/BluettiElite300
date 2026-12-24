@@ -9,21 +9,51 @@ SET_LOOP_TASK_STACK_SIZE(20 * 1024);
 
 BluettiElite300 bluetti;
 
-// Leer = automatische Suche nach genau einer EL300.
-// Bei mehreren Geräten hier die BLE-MAC eintragen.
+// Empty = auto-discover exactly one EL300.
+// Set the BLE MAC address if several are visible.
 constexpr const char* BLUETTI_MAC = "";
 constexpr uint32_t POLL_INTERVAL_MS = 3000;
+// Enable experimental, read-only register diagnostics in the test application.
+constexpr bool RAW_DIAGNOSTICS = true;
+
+static void printTenths(const char* label, uint16_t value, const char* unit) {
+    if (BluettiElite300::Telemetry::hasReading(value))
+        printf("%s: %u.%u %s\n", label, unsigned(value/10), unsigned(value%10), unit);
+    else
+        printf("%s: n/a\n", label);
+}
+static void printMinutes(const char* label, uint16_t value) {
+    if (BluettiElite300::Telemetry::hasReading(value))
+        printf("%s: %u min (%u h %02u min)\n", label, unsigned(value),
+               unsigned(value/60), unsigned(value%60));
+    else
+        printf("%s: n/a\n", label);
+}
+static void printEnergy(const char* label, uint32_t value) {
+    printf("%s (provisional V2 map): %lu.%lu kWh\n",label,
+           (unsigned long)(value/10),(unsigned long)(value%10));
+}
+template<size_t N>
+static void printRaw(uint16_t base, const BluettiElite300::Telemetry::RawBlock<N>& block) {
+    if (!block.valid) return;
+    printf("[RAW] Registers %u-%u:", unsigned(base), unsigned(base+N-1));
+    for (size_t i=0;i<N;++i)
+        printf(" %u=0x%04X",unsigned(base+i),unsigned(block.words[i]));
+    printf("\n");
+}
+
 
 void setup() {
     // UART0 is the printf console; use the USB-to-UART connector on H2 DevKitM-1.
     Serial.begin(115200);
     delay(500);
     printf("\nBluetti Elite 300 | BLE telemetry test\n");
-    printf("Suche Elite 300 ...\n");
+    printf("Searching for Elite 300 ...\n");
     fflush(stdout);
+    bluetti.setRawDiagnostics(RAW_DIAGNOSTICS);
     bluetti.setDebug(true); // Print handshake diagnostics; set false for normal operation.
     if (!bluetti.begin(BLUETTI_MAC, POLL_INTERVAL_MS)) {
-        printf("Startfehler: %s\n", bluetti.errorText());
+        printf("Startup error: %s\n", bluetti.errorText());
         fflush(stdout);
     }
 }
@@ -34,18 +64,41 @@ void loop() {
         printf("\n[%lu ms] Elite 300 (%s)\n",
                (unsigned long)d.updatedMs, bluetti.peerAddress().c_str());
         printf("SOC:           %u %%\n", unsigned(d.soc));
-        printf("AC Eingang:    %u W\n", unsigned(d.acInputW));
-        printf("DC/PV Eingang: %u W\n", unsigned(d.dcInputW));
-        printf("AC Ausgang:    %u W (%s)\n", unsigned(d.acOutputW), d.acOn?"AN":"AUS");
-        printf("DC Ausgang:    %u W (%s)\n", unsigned(d.dcOutputW), d.dcOn?"AN":"AUS");
-        printf("Leistungsbilanz: %+ld W\n", long(d.netPowerW()));
+        printf("AC input:    %u W\n", unsigned(d.acInputW));
+        printf("DC/PV input: %u W\n", unsigned(d.dcInputW));
+        printf("AC output:    %u W (%s)\n", unsigned(d.acOutputW), d.acOn?"ON":"OFF");
+        printf("DC output:    %u W (%s)\n", unsigned(d.dcOutputW), d.dcOn?"ON":"OFF");
+        printf("Power balance: %+ld W\n", long(d.netPowerW()));
+        using Flow = BluettiElite300::Telemetry::Flow;
+        printf("Power flow: %s\n", d.flow==Flow::Charging?"charging":
+               d.flow==Flow::Discharging?"discharging":d.flow==Flow::Idle?"idle":"unknown");
+        if(d.flow==Flow::Charging) printMinutes("Time to full",d.remainingMinutes());
+        else if(d.flow==Flow::Discharging) printMinutes("Time to empty",d.remainingMinutes());
+        else printf("Remaining time: n/a (idle or unknown)\n");
+        printf("Grid connected: %s\n",d.gridStatusKnown()?(d.gridConnected()?"YES":"NO"):"n/a");
+        printTenths("AC input voltage",d.acInputDecivolts,"V");
+        printTenths("AC input current",d.acInputDeciamps,"A");
+        printTenths("AC output voltage",d.acOutputDecivolts,"V");
+        printTenths("AC output current",d.acOutputDeciamps,"A");
+        printTenths("AC output frequency (V2)",d.acOutputDecihertz,"Hz");
+        if(d.energyValid) {
+            printEnergy("Lifetime DC output",d.dcOutputEnergyTenthsKWh);
+            printEnergy("Lifetime AC output",d.acOutputEnergyTenthsKWh);
+            printEnergy("Lifetime DC charging",d.dcChargeEnergyTenthsKWh);
+            printEnergy("Lifetime AC charging",d.acChargeEnergyTenthsKWh);
+        }
+        printRaw(100,d.homeRaw);
+        printRaw(6000,d.packRaw);
+        printRaw(1213,d.dcInputRaw);
+        printRaw(3000,d.faultRaw);
+        printRaw(6300,d.subPackRaw);
         fflush(stdout);
     }
 
     static uint32_t lastErrorLog = 0;
     if (!bluetti.fresh() && millis() - lastErrorLog >= 5000) {
         lastErrorLog = millis();
-        printf("[BLE] Keine frischen Daten: %s", bluetti.errorText());
+        printf("[BLE] No fresh telemetry: %s", bluetti.errorText());
         if (bluetti.lastError() == BluettiElite300::Error::ModbusException)
             printf(" (Modbus 0x%02X)", unsigned(bluetti.modbusException()));
         printf("\n");

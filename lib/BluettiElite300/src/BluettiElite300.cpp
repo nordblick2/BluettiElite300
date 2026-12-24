@@ -153,6 +153,7 @@ bool BluettiElite300::rejectKex(const char* why) {
 
 bool BluettiElite300::begin(const char* mac,uint32_t pollMs) {
     end();
+    disabledOptional_=0; diagnosticIndex_=0;
     mac_=mac?mac:"";
     std::transform(mac_.begin(),mac_.end(),mac_.begin(),[](unsigned char c){return char(std::tolower(c));});
     interval_=std::max(uint32_t(1000),pollMs);
@@ -482,6 +483,9 @@ bool BluettiElite300::handshake() {
     return true;
 }
 bool BluettiElite300::readRegisters(uint16_t address,uint16_t count,uint16_t* out) {
+    return readRegistersImpl(address,count,out,false);
+}
+bool BluettiElite300::readRegistersImpl(uint16_t address,uint16_t count,uint16_t* out,bool optional) {
     if(!out || !count || count>60 || uint32_t(address)+count>65536) {
         error_=Error::InvalidValue; return false;
     }
@@ -497,10 +501,28 @@ bool BluettiElite300::readRegisters(uint16_t address,uint16_t count,uint16_t* ou
     if(!nextFrame(reply,ReadMs)) return fail(error_);
     auto plain=unwrap(reply,true);
     int status=parseRead(plain.data(),plain.size(),count,out);
-    if(status>0) {exception_=uint8_t(status);return fail(Error::ModbusException);}
+    if(status>0) {
+        exception_=uint8_t(status);
+        // A CRC-checked exception is a complete reply; optional blocks can be skipped
+        // without invalidating the established encrypted transport.
+        if(optional) {error_=Error::ModbusException;return false;}
+        return fail(Error::ModbusException);
+    }
     if(status<0) return fail(Error::InvalidResponse);
     error_=Error::None;
     return true;
+}
+bool BluettiElite300::readOptional(uint8_t group,uint16_t address,uint16_t count,uint16_t* out) {
+    const uint16_t bit=uint16_t(1u<<group);
+    if(disabledOptional_ & bit) return false;
+    if(readRegistersImpl(address,count,out,true)) return true;
+    // Do not repeatedly probe a block that this firmware rejects or ignores.
+    // Transport failures still use the existing reconnect/resynchronization path.
+    disabledOptional_ |= bit;
+    trace("Optional registers %u..%u disabled until begin(): %s (exception=%02X)",
+          unsigned(address),unsigned(address+count-1),errorText(),unsigned(exception_));
+    if(connected()) {error_=Error::None;exception_=0;}
+    return false;
 }
 bool BluettiElite300::poll() {
     Telemetry next;
@@ -514,6 +536,35 @@ bool BluettiElite300::poll() {
     next.dcOutputW=powers[0]; next.acOutputW=powers[2];
     next.dcInputW=powers[4]; next.acInputW=powers[6];
     next.acOn=switches[0]!=0; next.dcOn=switches[1]!=0;
+    // Keep the original three required reads unchanged. Extra blocks are independent.
+    uint16_t times[3], energy[12], acIn[2], acOut[2], frequency;
+    if(readOptional(0,103,3,times)) next.decodeTime(times);
+    if(!connected()) return false;
+    if(readOptional(1,150,12,energy)) next.decodeEnergyAndStatus(energy);
+    if(!connected()) return false;
+    if(readOptional(2,1314,2,acIn)) {
+        next.acInputDecivolts=acIn[0]; next.acInputDeciamps=acIn[1];
+    }
+    if(!connected()) return false;
+    if(readOptional(3,1431,2,acOut)) {
+        next.acOutputDecivolts=acOut[0]; next.acOutputDeciamps=acOut[1];
+    }
+    if(!connected()) return false;
+    if(readOptional(4,1500,1,&frequency)) next.acOutputDecihertz=frequency;
+    if(!connected()) return false;
+
+    // Probe only one experimental block per poll, and publish raw words only.
+    if(rawDiagnostics_) {
+        switch(diagnosticIndex_) {
+        case 0: next.homeRaw.valid=readOptional(5,100,10,next.homeRaw.words);break;
+        case 1: next.packRaw.valid=readOptional(6,6000,13,next.packRaw.words);break;
+        case 2: next.dcInputRaw.valid=readOptional(7,1213,2,next.dcInputRaw.words);break;
+        case 3: next.faultRaw.valid=readOptional(8,3000,10,next.faultRaw.words);break;
+        case 4: next.subPackRaw.valid=readOptional(9,6300,16,next.subPackRaw.words);break;
+        }
+        diagnosticIndex_=uint8_t((diagnosticIndex_+1)%5);
+        if(!connected()) return false;
+    }
     next.updatedMs=millis();next.valid=true;data_=next;
     return true;
 }

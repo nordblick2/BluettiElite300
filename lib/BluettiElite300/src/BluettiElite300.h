@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include "BluettiTelemetry.h"
 #include <NimBLEDevice.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -9,20 +10,7 @@
 // Read-only, local BLE client for EL300. Call all public methods from one task.
 class BluettiElite300 {
 public:
-    struct Telemetry {
-        uint16_t soc = 0;
-        uint16_t dcInputW = 0;  // solar OR another DC source
-        uint16_t acInputW = 0;
-        uint16_t dcOutputW = 0;
-        uint16_t acOutputW = 0;
-        bool acOn = false;
-        bool dcOn = false;
-        uint32_t updatedMs = 0;
-        bool valid = false;
-        int32_t netPowerW() const {
-            return int32_t(dcInputW) + acInputW - dcOutputW - acOutputW;
-        }
-    };
+    using Telemetry = BluettiElite300Telemetry;
     enum class Error {
         None, NotStarted, NoDevice, MultipleDevices, Connect, Gatt, Subscribe,
         HandshakeTimeout, HandshakeInvalid, Crypto, WrongModel, Disconnected,
@@ -46,6 +34,8 @@ public:
     void end();
     // Diagnostic output: handshake headers/status only; never full payloads or session/private keys.
     void setDebug(bool enabled = true) { debug_ = enabled; }
+    // Opt in before begin() to sample unverified V2 register blocks.
+    void setRawDiagnostics(bool enabled = true) { rawDiagnostics_ = enabled; }
     bool connected() const;
     bool fresh(uint32_t maxAgeMs = 15000) const;
     Telemetry data() const { return data_; }
@@ -65,6 +55,9 @@ private:
     uint8_t iv_[16]{}, handshakeKey_[16]{}, sessionKey_[32]{}, nonce_[4]{};
     bool started_ = false, challenged_ = false, ready_ = false;
     bool debug_ = false;
+    bool rawDiagnostics_ = false;
+    uint16_t disabledOptional_ = 0;
+    uint8_t diagnosticIndex_ = 0;
     bool firstPoll_ = true, retrying_ = false;
     uint32_t interval_ = 3000, lastPoll_ = 0, lastFailure_ = 0;
     Telemetry data_;
@@ -81,6 +74,8 @@ private:
     bool fail(Error e);
     void drop();
     bool poll();
+    bool readRegistersImpl(uint16_t address, uint16_t count, uint16_t* out, bool optional);
+    bool readOptional(uint8_t group, uint16_t address, uint16_t count, uint16_t* out);
     Bytes wrap(const Bytes& p, bool secure);
     Bytes unwrap(const Bytes& frame, bool secure);
     bool makeKeyReply(const uint8_t* peer128);
