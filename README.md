@@ -47,6 +47,16 @@ Elite 300 sichtbar ist. Bei mehreren Geräten die BLE-MAC-Adresse
 (z. B. AA:BB:CC:DD:EE:FF, nicht die Seriennummer) eintragen. Das Projekt
 ermittelt zusätzlich den BLE-Adresstyp per Scan.
 
+## BLE-Handshake-Diagnose
+
+Die Testanwendung aktiviert `bluetti.setDebug(true)`, damit Scan, MTU,
+GATT-Eigenschaften, V2-Handshake-Typen, Rahmenlängen, Prüfsummen und
+Fehlergründe im seriellen Monitor sichtbar sind. Es werden keine privaten
+Schlüssel, AES-Schlüssel oder vollständigen entschlüsselten Nutzdaten
+ausgegeben. Bei einem Fehler bitte alle Zeilen mit `[EL300]` ab
+`Connected` bis `KEX rejected` bzw. `Error` prüfen.
+Mit `bluetti.setDebug(false)` lassen sich die Zusatzmeldungen abschalten.
+
 ## Beispieldaten (nur demonstrativ)
 
 ```

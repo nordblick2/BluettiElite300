@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 #include <cctype>
+#include <cstdarg>
+#include <cstdio>
 #include <esp_random.h>
 #include <mbedtls/version.h>
 #include <mbedtls/aes.h>
@@ -15,7 +17,7 @@
 
 using namespace bluetti_detail;
 namespace {
-constexpr uint32_t RetryMs=4000, HandshakeMs=12000, ReadMs=1600, CommandGap=40;
+constexpr uint32_t RetryMs=4000, HandshakeMs=20000, ReadMs=1600, CommandGap=40;
 constexpr size_t MaxPlain=256;
 const uint8_t BaseKey[] = {0x45,0x9f,0xc5,0x35,0x80,0x89,0x41,0xf1,0x70,0x91,0xe0,0x99,0x3e,0xe3,0xe9,0x3d};
 // Publicly documented universal vendor protocol constants, not personal credentials.
@@ -78,6 +80,30 @@ bool aes(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
 
 BluettiElite300::~BluettiElite300(){ end(); }
 
+void BluettiElite300::trace(const char* fmt, ...) const {
+    if (!debug_) return;
+    printf("[EL300] ");
+    va_list args;
+    va_start(args, fmt);
+    vprintf(fmt, args);
+    va_end(args);
+    printf("\n");
+    fflush(stdout);
+}
+void BluettiElite300::tracePrefix(const char* label, const uint8_t* p, size_t length) const {
+    if (!debug_) return;
+    // At most the first four wire bytes; no key material or full payloads.
+    printf("[EL300] %s: len=%u prefix=", label, unsigned(length));
+    for (size_t i=0; i<std::min(length,size_t(4)); ++i)
+        printf("%02X ", unsigned(p[i]));
+    printf("\n");
+    fflush(stdout);
+}
+bool BluettiElite300::rejectKex(const char* why) {
+    trace("KEX rejected: %s", why);
+    return fail(Error::HandshakeInvalid);
+}
+
 bool BluettiElite300::begin(const char* mac,uint32_t pollMs) {
     end();
     mac_=mac?mac:"";
@@ -111,7 +137,8 @@ void BluettiElite300::end() {
     data_=Telemetry{}; error_=Error::NotStarted; exception_=0;
 }
 bool BluettiElite300::fail(Error e) {
-    error_=e; drop(); lastFailure_=millis(); retrying_=true; return false;
+    error_=e; trace("Error: %s (challenge=%d ready=%d)",errorText(),int(challenged_),int(ready_));
+    drop(); lastFailure_=millis(); retrying_=true; return false;
 }
 bool BluettiElite300::connected() const {
     return ready_ && client_ && client_->isConnected();
@@ -149,6 +176,7 @@ bool BluettiElite300::establish() {
             address=candidate;
         }
     }
+    trace("Scan complete: %d devices, %u EL300 matches",results.getCount(),unsigned(matches));
     scan->clearResults();
     if(matches==0) return fail(Error::NoDevice);
     if(matches>1) return fail(Error::MultipleDevices);
@@ -157,12 +185,14 @@ bool BluettiElite300::establish() {
     if(!client_) return fail(Error::Connect);
     client_->setConnectionParams(24,40,0,400);
     if(!client_->connect(address)) return fail(Error::Connect);
+    trace("Connected: MTU=%u, RSSI=%d",unsigned(client_->getMTU()),client_->getRssi());
     auto svc=client_->getService(NimBLEUUID(uint16_t(0xff00)));
     if(!svc) return fail(Error::Gatt);
     writer_=svc->getCharacteristic(NimBLEUUID(uint16_t(0xff02)));
     auto notify=svc->getCharacteristic(NimBLEUUID(uint16_t(0xff01)));
     if(!writer_ || !notify || (!writer_->canWrite() && !writer_->canWriteNoResponse()) ||
        (!notify->canNotify() && !notify->canIndicate())) return fail(Error::Gatt);
+    trace("GATT: write=%d writeNoResponse=%d notify=%d indicate=%d", int(writer_->canWrite()),int(writer_->canWriteNoResponse()),int(notify->canNotify()),int(notify->canIndicate()));
     if (!notify->subscribe(notify->canNotify(),
         [this](NimBLERemoteCharacteristic*,uint8_t* bytes,size_t length,bool) {
             Notification packet{};
@@ -177,6 +207,7 @@ bool BluettiElite300::establish() {
                 xQueueSend(queue_,&packet,0);
             }
         })) return fail(Error::Subscribe);
+    trace("Subscribed; waiting for V2 challenge");
     if(!handshake()) return false;
     delay(200);
     uint16_t model[6];
@@ -191,6 +222,7 @@ bool BluettiElite300::send(const Bytes& frame) {
     const size_t mtu=client_->getMTU();
     const size_t chunk=mtu>3 ? mtu-3 : 20;
     const bool acknowledged=writer_->canWrite();
+    if(!ready_) trace("KEX TX: len=%u mtu=%u chunk=%u ack=%d",unsigned(frame.size()),unsigned(mtu),unsigned(chunk),int(acknowledged));
     // Prefer a single ATT write. If the negotiated MTU is small, split by payload size.
     for(size_t i=0;i<frame.size();i+=chunk) {
         const size_t count=std::min(chunk,frame.size()-i);
@@ -210,7 +242,10 @@ bool BluettiElite300::nextFrame(Bytes& frame,uint32_t timeoutMs) {
                 if(rx_.size()>=4) needed=size_t(rx_[3])+6;
             } else {
                 const auto n=be16(rx_.data());
-                if(!challenged_ || !n || n>MaxPlain) {error_=Error::InvalidResponse;return false;}
+                if(!challenged_ || !n || n>MaxPlain) {
+                    if(!ready_) tracePrefix("Unexpected KEX stream header",rx_.data(),rx_.size());
+                    error_=Error::InvalidResponse;return false;
+                }
                 needed=encryptedSize(n,ready_);
             }
             if(needed && rx_.size()>=needed) {
@@ -220,10 +255,14 @@ bool BluettiElite300::nextFrame(Bytes& frame,uint32_t timeoutMs) {
             }
         }
         const uint32_t elapsed=millis()-start;
-        if(elapsed>=timeoutMs) {error_=Error::Timeout;return false;}
+        if(elapsed>=timeoutMs) {
+            if(!ready_) trace("KEX RX timeout; buffered=%u",unsigned(rx_.size()));
+            error_=Error::Timeout;return false;
+        }
         Notification packet;
         if(xQueueReceive(queue_,&packet,pdMS_TO_TICKS(std::min(uint32_t(100),timeoutMs-elapsed)))==pdTRUE) {
             if(!packet.length || rx_.size()+packet.length>1024) {error_=Error::QueueOverflow;return false;}
+            if(!ready_) tracePrefix("KEX notification",packet.bytes,packet.length);
             rx_.insert(rx_.end(),packet.bytes,packet.bytes+packet.length);
         }
     }
@@ -258,8 +297,13 @@ BluettiElite300::Bytes BluettiElite300::unwrap(const Bytes& wire,bool secure) {
 }
 bool BluettiElite300::makeKeyReply(const uint8_t* payload) {
     // Repeated identical key requests must get the same ephemeral public key/reply.
-    if(cachedPeer_.size()==64 && std::equal(cachedPeer_.begin(),cachedPeer_.end(),payload))
-        return send(cachedReply_);
+    if(cachedPeer_.size()==64 && std::equal(cachedPeer_.begin(),cachedPeer_.end(),payload)) {
+        trace("KEX repeated peer public key; reusing reply");
+        if(!send(cachedReply_)) return fail(Error::Write);
+        return true;
+    }
+    if(!cachedPeer_.empty()) return rejectKex("peer key changed unexpectedly");
+    trace("KEX verifying peer signature");
     Group group; Point verify,peer,local; Integer d,r,s,signKey,z;
     uint8_t signedData[80], hash[32], peerPoint[65], localPoint[65], response[128];
     size_t actual=0;
@@ -278,7 +322,8 @@ bool BluettiElite300::makeKeyReply(const uint8_t* payload) {
            !mbedtls_mpi_read_binary(&s.v,payload+64+splits[i][1],splits[i][2]) &&
            !mbedtls_ecdsa_verify(&group.v,hash,32,&verify.v,&r.v,&s.v)) {verified=true;break;}
     }
-    if(!verified) return fail(Error::Crypto);
+    if(!verified) { trace("KEX peer signature verification failed"); return fail(Error::Crypto); }
+    trace("KEX peer signature OK");
     peerPoint[0]=4;memcpy(peerPoint+1,payload,64);
     if(mbedtls_ecp_point_read_binary(&group.v,&peer.v,peerPoint,sizeof(peerPoint)) ||
        mbedtls_ecp_check_pubkey(&group.v,&peer.v) ||
@@ -298,48 +343,74 @@ bool BluettiElite300::makeKeyReply(const uint8_t* payload) {
     cachedPeer_.assign(payload,payload+64);
     if(cachedReply_.empty()) return fail(Error::Crypto);
     if(!send(cachedReply_)) return fail(Error::Write);
+    trace("KEX public key reply sent");
     return true;
 }
 bool BluettiElite300::handleKex(const Bytes& p) {
-    if(!validKex(p.data(),p.size())) return fail(Error::HandshakeInvalid);
+    if(p.size()<6 || p[0]!=0x2a || p[1]!=0x2a) {
+        trace("KEX decoded frame: len=%u, missing magic",unsigned(p.size()));
+        return rejectKex("short message or wrong magic");
+    }
+    const size_t actual=p.size()-6;
+    const auto computed=sum16(p.data()+2,p.size()-4);
+    const auto received=be16(p.data()+p.size()-2);
+    trace("KEX decoded: type=%02X declared=%u actual=%u checksum=%04X expected=%04X",
+          unsigned(p[2]),unsigned(p[3]),unsigned(actual),unsigned(received),unsigned(computed));
+    if(!validKex(p.data(),p.size()))
+        return rejectKex(p[3]!=actual ? "KEX body length mismatch" : "KEX checksum mismatch");
+
     const uint8_t* payload=p.data()+4;
     switch(p[2]) {
     case 1: {
-        if(p[3]!=4) return fail(Error::HandshakeInvalid);
+        if(actual!=4) return rejectKex("challenge must contain four bytes");
         if(!challenged_ || memcmp(nonce_,payload,4)) {
             memcpy(nonce_,payload,4);
             uint8_t reverse[4]={payload[3],payload[2],payload[1],payload[0]};
             if(md5(reverse,4,iv_)) return fail(Error::Crypto);
             for(size_t i=0;i<16;++i) handshakeKey_[i]=iv_[i]^BaseKey[i];
             cachedPeer_.clear();cachedReply_.clear();challenged_=true;
-        }
+        } else trace("KEX repeated challenge");
         if(!send(kex(2,iv_+8,4))) return fail(Error::Write);
+        trace("KEX challenge reply sent");
         return true;
     }
-    case 3: return challenged_ || fail(Error::HandshakeInvalid);
+    case 3:
+        if(!challenged_) return rejectKex("challenge ack before challenge");
+        if(actual) trace("KEX challenge ack status=%02X",unsigned(payload[0]));
+        else trace("KEX challenge ack (no payload)");
+        return true;
     case 4:
-        if(!challenged_ || p[3]!=128) return fail(Error::HandshakeInvalid);
+        if(!challenged_ || actual!=128) return rejectKex("unexpected peer key or payload length");
         return makeKeyReply(payload);
     case 6:
-        if(cachedReply_.empty() || p[3]<1 || payload[0]) return fail(Error::HandshakeInvalid);
+        if(actual==1) trace("KEX key acceptance status=%02X",unsigned(payload[0]));
+        if(cachedReply_.empty() || actual!=1 || payload[0]) return rejectKex("public key not accepted or invalid confirmation");
         ready_=true;
+        trace("KEX secure session ready");
         return true;
-    default: return fail(Error::HandshakeInvalid);
+    default: return rejectKex("unknown message type");
     }
 }
 bool BluettiElite300::handshake() {
     const uint32_t start=millis();
-    while(!ready_ && uint32_t(millis()-start)<HandshakeMs) {
+    while(!ready_) {
+        const uint32_t elapsed=millis()-start;
+        if(elapsed>=HandshakeMs) return fail(Error::HandshakeTimeout);
         Bytes wire;
-        if(!nextFrame(wire,HandshakeMs-uint32_t(millis()-start)))
+        if(!nextFrame(wire,HandshakeMs-elapsed))
             return fail(error_==Error::Timeout?Error::HandshakeTimeout:error_);
         const bool plain=wire.size()>=2 && wire[0]==0x2a && wire[1]==0x2a;
+        trace("KEX RX frame: %s len=%u",plain?"plain":"encrypted",unsigned(wire.size()));
         Bytes p=plain?wire:unwrap(wire,false);
+        if(!plain && p.empty()) return rejectKex("AES frame decryption failed");
         // Only initial challenge / acknowledgement may be cleartext.
-        if(plain && p.size()>=3 && p[2]!=1 && p[2]!=3) return fail(Error::HandshakeInvalid);
+        if(plain && p.size()>=3 && p[2]!=1 && p[2]!=3) {
+            trace("KEX unexpected cleartext type=%02X",unsigned(p[2]));
+            return rejectKex("unexpected cleartext message after challenge");
+        }
         if(!handleKex(p)) return false;
     }
-    if(!ready_) return fail(Error::HandshakeTimeout);
+    trace("KEX complete after %lu ms",(unsigned long)(millis()-start));
     return true;
 }
 bool BluettiElite300::readRegisters(uint16_t address,uint16_t count,uint16_t* out) {

@@ -26,6 +26,13 @@ int main() {
     uint8_t k[]={0x2a,0x2a,1,4,0x11,0x22,0x33,0x44,0,0xaf};
     assert(validKex(k,sizeof(k)));
     k[5]^=1; assert(!validKex(k,sizeof(k)));
+    // Documented real challenge from the encrypted-BLE issue #120 in
+    // Patrick762/hassio-bluetti-bt (AC180); same V2 framing.
+    const uint8_t sample[]={0x2a,0x2a,0x01,0x04,0x84,0x69,0x0f,0x5a,0x01,0x5b};
+    assert(validKex(sample,sizeof(sample)));
+    const uint8_t ack[]={0x2a,0x2a,0x03,0x01,0x00,0x00,0x04};
+    assert(validKex(ack,sizeof(ack)));
+    assert(!validKex(ack,sizeof(ack)-1));
     assert(encryptedSize(8,true)==22);
     assert(encryptedSize(134,false)==146);
     assert(encryptedSize(16,true)==22);

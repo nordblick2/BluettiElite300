@@ -21,6 +21,7 @@ void setup() {
     printf("\nBluetti Elite 300 | BLE telemetry test\n");
     printf("Suche Elite 300 ...\n");
     fflush(stdout);
+    bluetti.setDebug(true); // Print handshake diagnostics; set false for normal operation.
     if (!bluetti.begin(BLUETTI_MAC, POLL_INTERVAL_MS)) {
         printf("Startfehler: %s\n", bluetti.errorText());
         fflush(stdout);
