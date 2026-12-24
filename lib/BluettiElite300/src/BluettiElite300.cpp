@@ -1,5 +1,6 @@
 #include "BluettiElite300.h"
 #include "BluettiProtocol.h"
+#include "BluettiCbc.h"
 #include <algorithm>
 #include <cstring>
 #include <cctype>
@@ -66,7 +67,7 @@ std::vector<uint8_t> kex(uint8_t kind,const uint8_t* p,uint8_t n) {
     b.push_back(s>>8); b.push_back(s);
     return b;
 }
-bool aes(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
+bool aesNative(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
          const uint8_t* in,size_t n,uint8_t* out) {
     mbedtls_aes_context ctx;
     mbedtls_aes_init(&ctx);
@@ -76,7 +77,53 @@ bool aes(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
     mbedtls_aes_free(&ctx);
     return rc==0;
 }
+// Use the standard CBC chain with an aligned, single-block mbedTLS call.
+// Avoid multi-block CBC DMA with the unaligned two-/six-byte BLE frame headers.
+bool aes(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
+         const uint8_t* in,size_t n,uint8_t* out) {
+    mbedtls_aes_context ctx;
+    mbedtls_aes_init(&ctx);
+    int rc=enc?mbedtls_aes_setkey_enc(&ctx,key,secure?256:128):
+               mbedtls_aes_setkey_dec(&ctx,key,secure?256:128);
+    bool ok=rc==0 && cbcBlocks(enc,iv,in,n,out,[&](const uint8_t* block,uint8_t* dst) {
+        return mbedtls_aes_crypt_ecb(&ctx,enc?MBEDTLS_AES_ENCRYPT:MBEDTLS_AES_DECRYPT,block,dst);
+    });
+    mbedtls_aes_free(&ctx);
+    return ok;
 }
+int ecdsaKnownAnswer(bool negative) {
+    // Public, fixed, independently generated test vector; no device keys.
+    const uint8_t pub[] = {
+        0x04,0x6b,0x17,0xd1,0xf2,0xe1,0x2c,0x42,0x47,0xf8,0xbc,0xe6,0xe5,0x63,0xa4,0x40,
+        0xf2,0x77,0x03,0x7d,0x81,0x2d,0xeb,0x33,0xa0,0xf4,0xa1,0x39,0x45,0xd8,0x98,0xc2,
+        0x96,0x4f,0xe3,0x42,0xe2,0xfe,0x1a,0x7f,0x9b,0x8e,0xe7,0xeb,0x4a,0x7c,0x0f,0x9e,
+        0x16,0x2b,0xce,0x33,0x57,0x6b,0x31,0x5e,0xce,0xcb,0xb6,0x40,0x68,0x37,0xbf,0x51,
+        0xf5
+    };
+    const uint8_t expectedHash[] = {
+        0x02,0xed,0x6b,0x5d,0xa0,0x1f,0xde,0x23,0xbd,0x5b,0x67,0x15,0x46,0xea,0xed,0xa6,
+        0x20,0x21,0x11,0x57,0x06,0x91,0x4e,0x74,0x62,0x4e,0x73,0x2d,0x2b,0xcd,0x2f,0x9a
+    };
+    const uint8_t signature[] = {
+        0x39,0xc8,0x98,0x6d,0x1b,0xcf,0x8f,0xc0,0xc7,0x8e,0x1b,0x51,0xef,0xa1,0x1a,0x7f,
+        0xec,0x63,0xc4,0x43,0x6d,0x5f,0x56,0xf5,0xe7,0x2a,0xed,0xe7,0xc8,0x40,0xf4,0x63,
+        0xe9,0x94,0xb6,0x6f,0x2e,0x91,0x0b,0x00,0xfe,0xb5,0xc7,0x27,0xd7,0xb8,0x69,0xb7,
+        0x45,0xe5,0x39,0xce,0xe6,0x59,0xf6,0xa4,0x3c,0x68,0x17,0x6e,0x13,0x72,0xdd,0x2f
+    };
+    const uint8_t message[]="Bluetti AES/ECDSA self-test";
+    uint8_t hash[32];
+    int rc=sha256(message,sizeof(message)-1,hash);
+    if(rc || std::memcmp(hash,expectedHash,32)) return rc?rc:-1;
+    if(negative) hash[0]^=1;
+    Group group; Point q; Integer r,s;
+    if((rc=mbedtls_ecp_group_load(&group.v,MBEDTLS_ECP_DP_SECP256R1)) ||
+       (rc=mbedtls_ecp_point_read_binary(&group.v,&q.v,pub,sizeof(pub))) ||
+       (rc=mbedtls_mpi_read_binary(&r.v,signature,32)) ||
+       (rc=mbedtls_mpi_read_binary(&s.v,signature+32,32))) return rc;
+    return mbedtls_ecdsa_verify(&group.v,hash,32,&q.v,&r.v,&s.v);
+}
+}
+
 
 BluettiElite300::~BluettiElite300(){ end(); }
 
@@ -99,6 +146,17 @@ void BluettiElite300::tracePrefix(const char* label, const uint8_t* p, size_t le
     printf("\n");
     fflush(stdout);
 }
+void BluettiElite300::tracePublicCapture(const Bytes& wire) const {
+    if(!debug_) return;
+    // Only the four-byte public challenge and the encrypted peer public-key frame.
+    // Never log the derived key, our private key, or post-handshake traffic.
+    printf("[EL300] KEX capture nonce=");
+    for(size_t i=0;i<sizeof(nonce_);++i) printf("%02X",unsigned(nonce_[i]));
+    printf(" peerWire=");
+    for(auto byte:wire) printf("%02X",unsigned(byte));
+    printf("\n");
+    fflush(stdout);
+}
 bool BluettiElite300::rejectKex(const char* why) {
     trace("KEX rejected: %s", why);
     return fail(Error::HandshakeInvalid);
@@ -111,6 +169,19 @@ bool BluettiElite300::begin(const char* mac,uint32_t pollMs) {
     interval_=std::max(uint32_t(1000),pollMs);
     if (!NimBLEDevice::isInitialized()) NimBLEDevice::init("Elite300Reader");
     NimBLEDevice::setMTU(247);
+    const bool aes128=kat::testCbc(aes,false);
+    const bool aes256=kat::testCbc(aes,true);
+    if(debug_) {
+        // Old multi-block path only exercises public test vectors for diagnosis.
+        const bool n128=kat::testCbc(aesNative,false);
+        const bool n256=kat::testCbc(aesNative,true);
+        trace("AES self-test native CBC (unaligned): 128=%s 256=%s",n128?"OK":"FAIL",n256?"OK":"FAIL");
+    }
+    trace("AES self-test aligned blocks: 128=%s 256=%s",aes128?"OK":"FAIL",aes256?"OK":"FAIL");
+    const int verifyOk=ecdsaKnownAnswer(false);
+    const int verifyBad=ecdsaKnownAnswer(true);
+    trace("ECDSA self-test: valid rc=%d changed hash rc=%d",verifyOk,verifyBad);
+    if(!aes128 || !aes256 || verifyOk!=0 || verifyBad==0) return fail(Error::Crypto);
     queue_=xQueueCreate(12,sizeof(Notification));
     if (!queue_) return fail(Error::QueueOverflow);
     started_=true; firstPoll_=true; retrying_=false; error_=Error::None; exception_=0;
@@ -417,6 +488,10 @@ bool BluettiElite300::handshake() {
             trace("KEX unexpected cleartext type=%02X",unsigned(p[2]));
             return rejectKex("unexpected cleartext message after challenge");
         }
+        // A public capture enables independent desktop decryption when the
+        // device's peer-key trailer is unexpected, without logging any secrets.
+        if(!plain && p.size()>=4 && p[0]==0x2a && p[1]==0x2a && p[2]==4 &&
+           !validKex(p.data(),p.size())) tracePublicCapture(wire);
         if(!handleKex(p,!plain)) return false;
     }
     trace("KEX complete after %lu ms",(unsigned long)(millis()-start));

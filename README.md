@@ -51,7 +51,14 @@ ermittelt zusätzlich den BLE-Adresstyp per Scan.
 
 Die Testanwendung aktiviert `bluetti.setDebug(true)`, damit Scan, MTU,
 GATT-Eigenschaften, V2-Handshake-Typen, Rahmenlängen, Prüfsummen und
-Fehlergründe im seriellen Monitor sichtbar sind. Es werden keine privaten
+Fehlergründe im seriellen Monitor sichtbar sind. Neu sind AES-128-/AES-256-
+und ein ECDSA-Selbsttest direkt beim Start. Der bisherige native CBC-Pfad
+wird für öffentliche Testvektoren mit 2/6-Byte-Versatz verglichen.
+Die eigentliche Kommunikation verwendet CBC-Verkettung über ausgerichtete
+einzelne mbedTLS-AES-Blöcke, um mögliche DMA-/Alignment-Probleme des H2
+auszuschließen. Bei einem abweichenden Peer-Key-Trailer zeichnet der
+Debugmodus nur die öffentliche Challenge und den verschlüsselten
+Peer-Key-Handshake auf (KEX capture), keine Sitzungsgeheimnisse. Es werden keine privaten
 Schlüssel, AES-Schlüssel oder vollständigen entschlüsselten Nutzdaten
 ausgegeben. Bei einem Fehler bitte alle Zeilen mit `[EL300]` ab
 `Connected` bis `KEX rejected` bzw. `Error` prüfen.
@@ -127,6 +134,8 @@ Verbindung getrennt, der letzte Snapshot als ungültig markiert und nach
 - Der Host-Test prüft Modbus-CRC (bekannter Standardvektor), FC3-Request,
   Antwort, beschädigte und unvollständige Antworten, Exception,
   Handshake-Prüfsumme und berechnete AES-Rahmenlängen.
+- Der Host-Kryptotest prüft die CBC-Verkettung mit OpenSSL und NIST
+  AES-128/AES-256 Referenzvektoren samt ungeraden Wire-Puffer-Offsets.
 - Einen vollständigen ESP32-Build konnte ich in dieser Umgebung nicht
   durchführen (PlatformIO/Arduino-Toolchain nicht installiert). Auch
   BLE-Handshake und Register wurden hier nicht an echter Hardware geprüft.
@@ -143,6 +152,9 @@ Host-Test mit g++ (optional):
 ```sh
 g++ -std=c++11 -Wall -Wextra -Werror tests/protocol_test.cpp -o protocol_test
 ./protocol_test
+# Optional, mit libssl-dev / OpenSSL-Entwicklungsbibliothek:
+g++ -std=c++11 -Wall -Wextra -Werror tests/crypto_test.cpp -lcrypto -o crypto_test
+./crypto_test
 ```
 
 Quellen:
