@@ -57,6 +57,16 @@ ausgegeben. Bei einem Fehler bitte alle Zeilen mit `[EL300]` ab
 `Connected` bis `KEX rejected` bzw. `Error` prüfen.
 Mit `bluetti.setDebug(false)` lassen sich die Zusatzmeldungen abschalten.
 
+Bei einer beobachteten EL300-Firmware meldete ein korrekt gerahmter,
+verschlüsselter öffentlicher Schlüssel eine abweichende additive Prüfsumme.
+Wie in der Community-Referenz bluetti-bt-lib wird dieser Trailer als
+Warnung behandelt, allerdings ausschließlich bei verschlüsselten
+KEX-Typen 04 (128 Bytes) und 06 (Erfolg nach verifiziertem Peer).
+Die ECDSA-Signatur (Peer-Key + Challenge-IV), Modellprüfung,
+Modbus-CRC und erwartete Rahmenlängen bleiben zwingend. Auch eine
+wiederholte Schlüsselanfrage wird vor erneuter Antwort signaturgeprüft.
+Ein fehlerhafter Trailer in der Klartext-Challenge führt weiter zum Abbruch.
+
 ## Beispieldaten (nur demonstrativ)
 
 ```

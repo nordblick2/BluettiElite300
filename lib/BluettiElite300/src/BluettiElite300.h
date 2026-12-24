@@ -75,7 +75,7 @@ private:
     bool rejectKex(const char* why);
     bool establish();
     bool handshake();
-    bool handleKex(const Bytes& p);
+    bool handleKex(const Bytes& p, bool encrypted);
     bool send(const Bytes& frame);
     bool nextFrame(Bytes& frame, uint32_t timeoutMs);
     bool fail(Error e);

@@ -33,6 +33,22 @@ int main() {
     const uint8_t ack[]={0x2a,0x2a,0x03,0x01,0x00,0x00,0x04};
     assert(validKex(ack,sizeof(ack)));
     assert(!validKex(ack,sizeof(ack)-1));
+    // Reproduce the observed EL300 trailer condition without any live key:
+    // correct type/length, but a 16-bit trailer that does not match the sum.
+    // This is NOT a valid signature; production still rejects it at ECDSA.
+    uint8_t peer[134]={0x2a,0x2a,0x04,0x80};
+    peer[132]=0xe3; peer[133]=0x29;
+    assert(!validKex(peer,sizeof(peer)));
+    assert(checkKex(peer,sizeof(peer),true,false)==KexCheck::AdvisoryChecksum);
+    assert(checkKex(peer,sizeof(peer),false,false)==KexCheck::InvalidChecksum);
+    assert(checkKex(peer,sizeof(peer)-1,true,false)==KexCheck::BadStructure);
+    assert(checkKex(k,sizeof(k),false,false)==KexCheck::InvalidChecksum);
+    uint8_t confirm[]={0x2a,0x2a,6,1,0,0xff,0xff};
+    assert(checkKex(confirm,sizeof(confirm),true,false)==KexCheck::InvalidChecksum);
+    assert(checkKex(confirm,sizeof(confirm),true,true)==KexCheck::AdvisoryChecksum);
+    assert(checkKex(confirm,sizeof(confirm),false,true)==KexCheck::InvalidChecksum);
+    confirm[4]=1;
+    assert(checkKex(confirm,sizeof(confirm),true,true)==KexCheck::InvalidChecksum);
     assert(encryptedSize(8,true)==22);
     assert(encryptedSize(134,false)==146);
     assert(encryptedSize(16,true)==22);

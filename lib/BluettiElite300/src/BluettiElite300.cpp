@@ -296,13 +296,11 @@ BluettiElite300::Bytes BluettiElite300::unwrap(const Bytes& wire,bool secure) {
     return p;
 }
 bool BluettiElite300::makeKeyReply(const uint8_t* payload) {
-    // Repeated identical key requests must get the same ephemeral public key/reply.
-    if(cachedPeer_.size()==64 && std::equal(cachedPeer_.begin(),cachedPeer_.end(),payload)) {
-        trace("KEX repeated peer public key; reusing reply");
-        if(!send(cachedReply_)) return fail(Error::Write);
-        return true;
-    }
-    if(!cachedPeer_.empty()) return rejectKex("peer key changed unexpectedly");
+    // Repeated key requests must get the same ephemeral reply. Even a repeat
+    // must pass ECDSA verification before the cached reply is sent.
+    const bool repeated=cachedPeer_.size()==64 &&
+        std::equal(cachedPeer_.begin(),cachedPeer_.end(),payload);
+    if(!cachedPeer_.empty() && !repeated) return rejectKex("peer key changed unexpectedly");
     trace("KEX verifying peer signature");
     Group group; Point verify,peer,local; Integer d,r,s,signKey,z;
     uint8_t signedData[80], hash[32], peerPoint[65], localPoint[65], response[128];
@@ -318,12 +316,20 @@ bool BluettiElite300::makeKeyReply(const uint8_t* payload) {
     for(size_t i=0;i<4;++i) {
         if(i && payload[127]!=0) break;
         if(i==3 && payload[126]!=0) continue;
-        if(!mbedtls_mpi_read_binary(&r.v,payload+64,splits[i][0]) &&
-           !mbedtls_mpi_read_binary(&s.v,payload+64+splits[i][1],splits[i][2]) &&
-           !mbedtls_ecdsa_verify(&group.v,hash,32,&verify.v,&r.v,&s.v)) {verified=true;break;}
+        int rc=mbedtls_mpi_read_binary(&r.v,payload+64,splits[i][0]);
+        if(!rc) rc=mbedtls_mpi_read_binary(&s.v,payload+64+splits[i][1],splits[i][2]);
+        if(!rc) rc=mbedtls_ecdsa_verify(&group.v,hash,32,&verify.v,&r.v,&s.v);
+        if(!rc) {verified=true;break;}
+        trace("KEX signature split %u/%u: mbedTLS rc=%d",
+              unsigned(splits[i][0]),unsigned(splits[i][2]),rc);
     }
     if(!verified) { trace("KEX peer signature verification failed"); return fail(Error::Crypto); }
     trace("KEX peer signature OK");
+    if(repeated) {
+        trace("KEX repeated peer public key; reusing reply");
+        if(!send(cachedReply_)) return fail(Error::Write);
+        return true;
+    }
     peerPoint[0]=4;memcpy(peerPoint+1,payload,64);
     if(mbedtls_ecp_point_read_binary(&group.v,&peer.v,peerPoint,sizeof(peerPoint)) ||
        mbedtls_ecp_check_pubkey(&group.v,&peer.v) ||
@@ -346,7 +352,7 @@ bool BluettiElite300::makeKeyReply(const uint8_t* payload) {
     trace("KEX public key reply sent");
     return true;
 }
-bool BluettiElite300::handleKex(const Bytes& p) {
+bool BluettiElite300::handleKex(const Bytes& p, bool encrypted) {
     if(p.size()<6 || p[0]!=0x2a || p[1]!=0x2a) {
         trace("KEX decoded frame: len=%u, missing magic",unsigned(p.size()));
         return rejectKex("short message or wrong magic");
@@ -356,8 +362,11 @@ bool BluettiElite300::handleKex(const Bytes& p) {
     const auto received=be16(p.data()+p.size()-2);
     trace("KEX decoded: type=%02X declared=%u actual=%u checksum=%04X expected=%04X",
           unsigned(p[2]),unsigned(p[3]),unsigned(actual),unsigned(received),unsigned(computed));
-    if(!validKex(p.data(),p.size()))
-        return rejectKex(p[3]!=actual ? "KEX body length mismatch" : "KEX checksum mismatch");
+    const auto check=checkKex(p.data(),p.size(),encrypted,!cachedReply_.empty());
+    if(check==KexCheck::BadStructure) return rejectKex("KEX body length mismatch");
+    if(check==KexCheck::InvalidChecksum) return rejectKex("KEX checksum mismatch");
+    if(check==KexCheck::AdvisoryChecksum)
+        trace("KEX warning: encrypted trailer mismatch; cryptographic/state checks still required");
 
     const uint8_t* payload=p.data()+4;
     switch(p[2]) {
@@ -408,7 +417,7 @@ bool BluettiElite300::handshake() {
             trace("KEX unexpected cleartext type=%02X",unsigned(p[2]));
             return rejectKex("unexpected cleartext message after challenge");
         }
-        if(!handleKex(p)) return false;
+        if(!handleKex(p,!plain)) return false;
     }
     trace("KEX complete after %lu ms",(unsigned long)(millis()-start));
     return true;
