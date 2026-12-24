@@ -1,0 +1,403 @@
+#include "BluettiElite300.h"
+#include "BluettiProtocol.h"
+#include <algorithm>
+#include <cstring>
+#include <cctype>
+#include <esp_random.h>
+#include <mbedtls/version.h>
+#include <mbedtls/aes.h>
+#include <mbedtls/md5.h>
+#include <mbedtls/sha256.h>
+#include <mbedtls/ecp.h>
+#include <mbedtls/ecdsa.h>
+#include <mbedtls/ecdh.h>
+#include <mbedtls/platform_util.h>
+
+using namespace bluetti_detail;
+namespace {
+constexpr uint32_t RetryMs=4000, HandshakeMs=12000, ReadMs=1600, CommandGap=40;
+constexpr size_t MaxPlain=256;
+const uint8_t BaseKey[] = {0x45,0x9f,0xc5,0x35,0x80,0x89,0x41,0xf1,0x70,0x91,0xe0,0x99,0x3e,0xe3,0xe9,0x3d};
+// Publicly documented universal vendor protocol constants, not personal credentials.
+const uint8_t SigningKey[] = {
+    0x4f,0x19,0xa1,0x6e,0x3e,0x87,0xbd,0xd9,0xbd,0x24,0xd3,0xe5,0x49,0x5b,0x88,0x04,
+    0x15,0x11,0x94,0x3c,0xbc,0x8b,0x96,0x9a,0xde,0x96,0x41,0xd0,0xf5,0x6a,0xf3,0x37};
+const uint8_t VerifyPoint[] = {
+    0x04,0xa7,0x3a,0xbf,0x5d,0x22,0x32,0xc8,0xc1,0xc7,0x2e,0x68,0x30,0x43,0x43,0xc2,
+    0x72,0x49,0x5e,0x3a,0x8f,0xd6,0xf3,0x0e,0xa9,0x6d,0xe2,0xf4,0xb3,0xce,0x60,0xb2,
+    0x51,0xee,0x21,0xac,0x66,0x7c,0xf8,0xa7,0x1e,0x18,0xb4,0x6b,0x66,0x4e,0xae,0xff,
+    0xe3,0xc4,0x89,0xf2,0x4f,0x69,0x5b,0x64,0x11,0xdb,0x7e,0x22,0xcc,0xc8,0x5a,0x85,0x94};
+int rng(void*, unsigned char* dest, size_t n) { esp_fill_random(dest,n); return 0; }
+int md5(const uint8_t* p,size_t n,uint8_t* out) {
+#if MBEDTLS_VERSION_MAJOR >= 3
+    return mbedtls_md5(p,n,out);
+#else
+    return mbedtls_md5_ret(p,n,out);
+#endif
+}
+int sha256(const uint8_t* p,size_t n,uint8_t* out) {
+#if MBEDTLS_VERSION_MAJOR >= 3
+    return mbedtls_sha256(p,n,out,0);
+#else
+    return mbedtls_sha256_ret(p,n,out,0);
+#endif
+}
+struct Group {
+    mbedtls_ecp_group v;
+    Group(){mbedtls_ecp_group_init(&v);}
+    ~Group(){mbedtls_ecp_group_free(&v);}
+};
+struct Point {
+    mbedtls_ecp_point v;
+    Point(){mbedtls_ecp_point_init(&v);}
+    ~Point(){mbedtls_ecp_point_free(&v);}
+};
+struct Integer {
+    mbedtls_mpi v;
+    Integer(){mbedtls_mpi_init(&v);}
+    ~Integer(){mbedtls_mpi_free(&v);}
+};
+std::vector<uint8_t> kex(uint8_t kind,const uint8_t* p,uint8_t n) {
+    std::vector<uint8_t> b{0x2a,0x2a,kind,n};
+    b.insert(b.end(),p,p+n);
+    auto s=sum16(b.data()+2,b.size()-2);
+    b.push_back(s>>8); b.push_back(s);
+    return b;
+}
+bool aes(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
+         const uint8_t* in,size_t n,uint8_t* out) {
+    mbedtls_aes_context ctx;
+    mbedtls_aes_init(&ctx);
+    int rc = enc ? mbedtls_aes_setkey_enc(&ctx,key,secure?256:128)
+                 : mbedtls_aes_setkey_dec(&ctx,key,secure?256:128);
+    if (!rc) rc=mbedtls_aes_crypt_cbc(&ctx,enc?MBEDTLS_AES_ENCRYPT:MBEDTLS_AES_DECRYPT,n,iv,in,out);
+    mbedtls_aes_free(&ctx);
+    return rc==0;
+}
+}
+
+BluettiElite300::~BluettiElite300(){ end(); }
+
+bool BluettiElite300::begin(const char* mac,uint32_t pollMs) {
+    end();
+    mac_=mac?mac:"";
+    std::transform(mac_.begin(),mac_.end(),mac_.begin(),[](unsigned char c){return char(std::tolower(c));});
+    interval_=std::max(uint32_t(1000),pollMs);
+    if (!NimBLEDevice::isInitialized()) NimBLEDevice::init("Elite300Reader");
+    NimBLEDevice::setMTU(247);
+    queue_=xQueueCreate(12,sizeof(Notification));
+    if (!queue_) return fail(Error::QueueOverflow);
+    started_=true; firstPoll_=true; retrying_=false; error_=Error::None; exception_=0;
+    return true;
+}
+void BluettiElite300::drop() {
+    ready_=false; challenged_=false; writer_=nullptr;
+    if (client_) {
+        if (client_->isConnected()) client_->disconnect();
+        NimBLEDevice::deleteClient(client_);
+        client_=nullptr;
+    }
+    if(queue_) xQueueReset(queue_);
+    rx_.clear(); cachedReply_.clear(); cachedPeer_.clear();
+    mbedtls_platform_zeroize(iv_,sizeof(iv_));
+    mbedtls_platform_zeroize(handshakeKey_,sizeof(handshakeKey_));
+    mbedtls_platform_zeroize(sessionKey_,sizeof(sessionKey_));
+    data_.valid=false;
+}
+void BluettiElite300::end() {
+    drop();
+    if(queue_) {vQueueDelete(queue_);queue_=nullptr;}
+    started_=false; retrying_=false; firstPoll_=true; peer_.clear();
+    data_=Telemetry{}; error_=Error::NotStarted; exception_=0;
+}
+bool BluettiElite300::fail(Error e) {
+    error_=e; drop(); lastFailure_=millis(); retrying_=true; return false;
+}
+bool BluettiElite300::connected() const {
+    return ready_ && client_ && client_->isConnected();
+}
+bool BluettiElite300::fresh(uint32_t maxAgeMs) const {
+    return connected() && data_.valid && uint32_t(millis()-data_.updatedMs)<=maxAgeMs;
+}
+bool BluettiElite300::update() {
+    if(!started_) {error_=Error::NotStarted;return false;}
+    if (!firstPoll_ && connected() && uint32_t(millis()-lastPoll_)<interval_) return false;
+    return pollNow();
+}
+bool BluettiElite300::pollNow() {
+    if(!started_) {error_=Error::NotStarted;return false;}
+    if(retrying_ && uint32_t(millis()-lastFailure_)<RetryMs) return false;
+    if(!connected() && !establish()) return false;
+    if(!poll()) return false;
+    lastPoll_=millis(); firstPoll_=false; retrying_=false; error_=Error::None;
+    return true;
+}
+bool BluettiElite300::establish() {
+    drop();
+    auto scan=NimBLEDevice::getScan();
+    scan->setActiveScan(true);
+    const auto results=scan->getResults(4000,false);
+    NimBLEAddress address;
+    size_t matches=0;
+    for(int i=0;i<results.getCount();++i) {
+        auto d=results.getDevice(i);
+        const auto candidate=d->getAddress();
+        const auto name=d->getName();
+        if ((!mac_.empty() && candidate.toString()==mac_) ||
+            (mac_.empty() && name.rfind("EL300",0)==0)) {
+            if (!matches || !(candidate==address)) ++matches;
+            address=candidate;
+        }
+    }
+    scan->clearResults();
+    if(matches==0) return fail(Error::NoDevice);
+    if(matches>1) return fail(Error::MultipleDevices);
+    peer_=address.toString();
+    client_=NimBLEDevice::createClient();
+    if(!client_) return fail(Error::Connect);
+    client_->setConnectionParams(24,40,0,400);
+    if(!client_->connect(address)) return fail(Error::Connect);
+    auto svc=client_->getService(NimBLEUUID(uint16_t(0xff00)));
+    if(!svc) return fail(Error::Gatt);
+    writer_=svc->getCharacteristic(NimBLEUUID(uint16_t(0xff02)));
+    auto notify=svc->getCharacteristic(NimBLEUUID(uint16_t(0xff01)));
+    if(!writer_ || !notify || (!writer_->canWrite() && !writer_->canWriteNoResponse()) ||
+       (!notify->canNotify() && !notify->canIndicate())) return fail(Error::Gatt);
+    if (!notify->subscribe(notify->canNotify(),
+        [this](NimBLERemoteCharacteristic*,uint8_t* bytes,size_t length,bool) {
+            Notification packet{};
+            if(length && length<=sizeof(packet.bytes)) {
+                packet.length=uint16_t(length);
+                memcpy(packet.bytes,bytes,length);
+            }
+            // On overflow drop queued fragments and signal failure, never silently decode partial data.
+            if(xQueueSend(queue_,&packet,0)!=pdTRUE) {
+                xQueueReset(queue_);
+                packet.length=0;
+                xQueueSend(queue_,&packet,0);
+            }
+        })) return fail(Error::Subscribe);
+    if(!handshake()) return false;
+    delay(200);
+    uint16_t model[6];
+    if(!readRegisters(110,6,model)) return false;
+    char name[13]{};
+    for(size_t i=0;i<6;++i) {name[2*i]=char(model[i]);name[2*i+1]=char(model[i]>>8);}
+    if(strncmp(name,"EL300",5)!=0 || (name[5] && name[5]!=' ')) return fail(Error::WrongModel);
+    return true;
+}
+bool BluettiElite300::send(const Bytes& frame) {
+    if(frame.empty() || !writer_ || !client_ || !client_->isConnected()) return false;
+    const size_t mtu=client_->getMTU();
+    const size_t chunk=mtu>3 ? mtu-3 : 20;
+    const bool acknowledged=writer_->canWrite();
+    // Prefer a single ATT write. If the negotiated MTU is small, split by payload size.
+    for(size_t i=0;i<frame.size();i+=chunk) {
+        const size_t count=std::min(chunk,frame.size()-i);
+        if(!writer_->writeValue(frame.data()+i,count,acknowledged)) return false;
+        if(!acknowledged) delay(8);
+    }
+    return true;
+}
+bool BluettiElite300::nextFrame(Bytes& frame,uint32_t timeoutMs) {
+    frame.clear();
+    const uint32_t start=millis();
+    while(true) {
+        if(!client_ || !client_->isConnected()) {error_=Error::Disconnected;return false;}
+        if(rx_.size()>=2) {
+            size_t needed=0;
+            if(!ready_ && rx_[0]==0x2a && rx_[1]==0x2a) {
+                if(rx_.size()>=4) needed=size_t(rx_[3])+6;
+            } else {
+                const auto n=be16(rx_.data());
+                if(!challenged_ || !n || n>MaxPlain) {error_=Error::InvalidResponse;return false;}
+                needed=encryptedSize(n,ready_);
+            }
+            if(needed && rx_.size()>=needed) {
+                frame.assign(rx_.begin(),rx_.begin()+needed);
+                rx_.erase(rx_.begin(),rx_.begin()+needed);
+                return true;
+            }
+        }
+        const uint32_t elapsed=millis()-start;
+        if(elapsed>=timeoutMs) {error_=Error::Timeout;return false;}
+        Notification packet;
+        if(xQueueReceive(queue_,&packet,pdMS_TO_TICKS(std::min(uint32_t(100),timeoutMs-elapsed)))==pdTRUE) {
+            if(!packet.length || rx_.size()+packet.length>1024) {error_=Error::QueueOverflow;return false;}
+            rx_.insert(rx_.end(),packet.bytes,packet.bytes+packet.length);
+        }
+    }
+}
+BluettiElite300::Bytes BluettiElite300::wrap(const Bytes& p,bool secure) {
+    if(p.empty() || p.size()>MaxPlain) return {};
+    uint8_t iv[16];
+    const size_t head=secure?6:2;
+    Bytes wire(encryptedSize(p.size(),secure),0);
+    wire[0]=p.size()>>8; wire[1]=p.size();
+    if(secure) {
+        esp_fill_random(wire.data()+2,4);
+        if(md5(wire.data()+2,4,iv)) return {};
+    } else memcpy(iv,iv_,16);
+    Bytes padded(wire.size()-head,0);
+    std::copy(p.begin(),p.end(),padded.begin());
+    if(!aes(true,secure?sessionKey_:handshakeKey_,secure,iv,padded.data(),padded.size(),wire.data()+head)) return {};
+    return wire;
+}
+BluettiElite300::Bytes BluettiElite300::unwrap(const Bytes& wire,bool secure) {
+    if(wire.size()<2) return {};
+    const auto n=be16(wire.data());
+    if(!n || n>MaxPlain || wire.size()!=encryptedSize(n,secure)) return {};
+    uint8_t iv[16];
+    const size_t head=secure?6:2;
+    if(secure) {if(md5(wire.data()+2,4,iv)) return {};}
+    else memcpy(iv,iv_,16);
+    Bytes p(wire.size()-head);
+    if(!aes(false,secure?sessionKey_:handshakeKey_,secure,iv,wire.data()+head,p.size(),p.data())) return {};
+    p.resize(n);
+    return p;
+}
+bool BluettiElite300::makeKeyReply(const uint8_t* payload) {
+    // Repeated identical key requests must get the same ephemeral public key/reply.
+    if(cachedPeer_.size()==64 && std::equal(cachedPeer_.begin(),cachedPeer_.end(),payload))
+        return send(cachedReply_);
+    Group group; Point verify,peer,local; Integer d,r,s,signKey,z;
+    uint8_t signedData[80], hash[32], peerPoint[65], localPoint[65], response[128];
+    size_t actual=0;
+    memcpy(signedData,payload,64); memcpy(signedData+64,iv_,16);
+    if(sha256(signedData,sizeof(signedData),hash) ||
+       mbedtls_ecp_group_load(&group.v,MBEDTLS_ECP_DP_SECP256R1) ||
+       mbedtls_ecp_point_read_binary(&group.v,&verify.v,VerifyPoint,sizeof(VerifyPoint)))
+        return fail(Error::Crypto);
+    // A few firmwares right-pad a shortened r or s to fit 64 bytes.
+    const int splits[][3]={{32,32,32},{31,31,32},{32,32,31},{31,31,31}};
+    bool verified=false;
+    for(size_t i=0;i<4;++i) {
+        if(i && payload[127]!=0) break;
+        if(i==3 && payload[126]!=0) continue;
+        if(!mbedtls_mpi_read_binary(&r.v,payload+64,splits[i][0]) &&
+           !mbedtls_mpi_read_binary(&s.v,payload+64+splits[i][1],splits[i][2]) &&
+           !mbedtls_ecdsa_verify(&group.v,hash,32,&verify.v,&r.v,&s.v)) {verified=true;break;}
+    }
+    if(!verified) return fail(Error::Crypto);
+    peerPoint[0]=4;memcpy(peerPoint+1,payload,64);
+    if(mbedtls_ecp_point_read_binary(&group.v,&peer.v,peerPoint,sizeof(peerPoint)) ||
+       mbedtls_ecp_check_pubkey(&group.v,&peer.v) ||
+       mbedtls_ecp_gen_keypair(&group.v,&d.v,&local.v,rng,nullptr) ||
+       mbedtls_ecp_point_write_binary(&group.v,&local.v,MBEDTLS_ECP_PF_UNCOMPRESSED,&actual,localPoint,sizeof(localPoint)) ||
+       actual!=65) return fail(Error::Crypto);
+    memcpy(response,localPoint+1,64);
+    memcpy(signedData,response,64); memcpy(signedData+64,iv_,16);
+    if(sha256(signedData,sizeof(signedData),hash) ||
+       mbedtls_mpi_read_binary(&signKey.v,SigningKey,sizeof(SigningKey)) ||
+       mbedtls_ecdsa_sign(&group.v,&r.v,&s.v,&signKey.v,hash,32,rng,nullptr) ||
+       mbedtls_mpi_write_binary(&r.v,response+64,32) ||
+       mbedtls_mpi_write_binary(&s.v,response+96,32) ||
+       mbedtls_ecdh_compute_shared(&group.v,&z.v,&peer.v,&d.v,rng,nullptr) ||
+       mbedtls_mpi_write_binary(&z.v,sessionKey_,sizeof(sessionKey_))) return fail(Error::Crypto);
+    cachedReply_=wrap(kex(5,response,128),false);
+    cachedPeer_.assign(payload,payload+64);
+    if(cachedReply_.empty()) return fail(Error::Crypto);
+    if(!send(cachedReply_)) return fail(Error::Write);
+    return true;
+}
+bool BluettiElite300::handleKex(const Bytes& p) {
+    if(!validKex(p.data(),p.size())) return fail(Error::HandshakeInvalid);
+    const uint8_t* payload=p.data()+4;
+    switch(p[2]) {
+    case 1: {
+        if(p[3]!=4) return fail(Error::HandshakeInvalid);
+        if(!challenged_ || memcmp(nonce_,payload,4)) {
+            memcpy(nonce_,payload,4);
+            uint8_t reverse[4]={payload[3],payload[2],payload[1],payload[0]};
+            if(md5(reverse,4,iv_)) return fail(Error::Crypto);
+            for(size_t i=0;i<16;++i) handshakeKey_[i]=iv_[i]^BaseKey[i];
+            cachedPeer_.clear();cachedReply_.clear();challenged_=true;
+        }
+        if(!send(kex(2,iv_+8,4))) return fail(Error::Write);
+        return true;
+    }
+    case 3: return challenged_ || fail(Error::HandshakeInvalid);
+    case 4:
+        if(!challenged_ || p[3]!=128) return fail(Error::HandshakeInvalid);
+        return makeKeyReply(payload);
+    case 6:
+        if(cachedReply_.empty() || p[3]<1 || payload[0]) return fail(Error::HandshakeInvalid);
+        ready_=true;
+        return true;
+    default: return fail(Error::HandshakeInvalid);
+    }
+}
+bool BluettiElite300::handshake() {
+    const uint32_t start=millis();
+    while(!ready_ && uint32_t(millis()-start)<HandshakeMs) {
+        Bytes wire;
+        if(!nextFrame(wire,HandshakeMs-uint32_t(millis()-start)))
+            return fail(error_==Error::Timeout?Error::HandshakeTimeout:error_);
+        const bool plain=wire.size()>=2 && wire[0]==0x2a && wire[1]==0x2a;
+        Bytes p=plain?wire:unwrap(wire,false);
+        // Only initial challenge / acknowledgement may be cleartext.
+        if(plain && p.size()>=3 && p[2]!=1 && p[2]!=3) return fail(Error::HandshakeInvalid);
+        if(!handleKex(p)) return false;
+    }
+    if(!ready_) return fail(Error::HandshakeTimeout);
+    return true;
+}
+bool BluettiElite300::readRegisters(uint16_t address,uint16_t count,uint16_t* out) {
+    if(!out || !count || count>60 || uint32_t(address)+count>65536) {
+        error_=Error::InvalidValue; return false;
+    }
+    if(!connected()) return fail(started_?Error::Disconnected:Error::NotStarted);
+    exception_=0;
+    delay(CommandGap);
+    uint8_t command[8];
+    makeRead(address,count,command);
+    auto wire=wrap(Bytes(command,command+8),true);
+    if(wire.empty()) return fail(Error::Crypto);
+    if(!send(wire)) return fail(Error::Write);
+    Bytes reply;
+    if(!nextFrame(reply,ReadMs)) return fail(error_);
+    auto plain=unwrap(reply,true);
+    int status=parseRead(plain.data(),plain.size(),count,out);
+    if(status>0) {exception_=uint8_t(status);return fail(Error::ModbusException);}
+    if(status<0) return fail(Error::InvalidResponse);
+    error_=Error::None;
+    return true;
+}
+bool BluettiElite300::poll() {
+    Telemetry next;
+    uint16_t powers[8], switches[2];
+    if(!readRegisters(102,1,&next.soc) ||
+       !readRegisters(140,8,powers) ||
+       !readRegisters(2011,2,switches)) return false;
+    if(next.soc>100 || switches[0]>1 || switches[1]>1 ||
+       powers[0]==65535 || powers[2]==65535 || powers[4]==65535 || powers[6]==65535)
+        return fail(Error::InvalidValue);
+    next.dcOutputW=powers[0]; next.acOutputW=powers[2];
+    next.dcInputW=powers[4]; next.acInputW=powers[6];
+    next.acOn=switches[0]!=0; next.dcOn=switches[1]!=0;
+    next.updatedMs=millis();next.valid=true;data_=next;
+    return true;
+}
+const char* BluettiElite300::errorText() const {
+    switch(error_) {
+    case Error::None:return "OK";
+    case Error::NotStarted:return "begin() not called";
+    case Error::NoDevice:return "EL300 not found";
+    case Error::MultipleDevices:return "Multiple EL300 devices; specify MAC";
+    case Error::Connect:return "BLE connect failed";
+    case Error::Gatt:return "FF00/FF01/FF02 unavailable";
+    case Error::Subscribe:return "Notification subscription failed";
+    case Error::HandshakeTimeout:return "V2 handshake timeout";
+    case Error::HandshakeInvalid:return "Invalid V2 handshake";
+    case Error::Crypto:return "Crypto/signature verification failed";
+    case Error::WrongModel:return "Connected device is not EL300";
+    case Error::Disconnected:return "Disconnected";
+    case Error::Write:return "BLE write failed";
+    case Error::Timeout:return "BLE response timeout";
+    case Error::InvalidResponse:return "Invalid Modbus or encrypted frame";
+    case Error::ModbusException:return "Modbus exception";
+    case Error::InvalidValue:return "Invalid argument or telemetry value";
+    case Error::QueueOverflow:return "BLE notification queue overflow";
+    }
+    return "Unknown error";
+}

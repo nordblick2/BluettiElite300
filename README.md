@@ -1,1 +1,120 @@
-# BluettiElite300
+# Bluetti Elite 300 – ESP32 BLE-Testprojekt (VS Code / PlatformIO)
+
+Ein kleines lokales Arduino-C++-Projekt. Die wiederverwendbare Klasse
+`BluettiElite300` sucht die Powerstation, öffnet eine BLE-Verbindung,
+führt den V2-Handshake aus und fragt Messwerte per Modbus FC3 ab.
+Die Testanwendung gibt jede vollständige neue Messung mit `printf()` aus.
+Keine Cloud, kein WLAN, kein MQTT, keine Modbus-Schreibbefehle.
+
+## Start
+
+1. ZIP entpacken und den Ordner `BluettiElite300-VSCode` in VS Code öffnen.
+2. Die Erweiterung **PlatformIO IDE** installieren. Beim ersten Build lädt sie
+   das ESP32-SDK und NimBLE-Arduino herunter.
+3. ESP32 per USB anschließen, Elite 300 einschalten und Bluetooth aktivieren.
+   Die Bluetti-Handy-App vorher schließen bzw. deren BLE-Verbindung trennen.
+4. In PlatformIO **Build**, dann **Upload**, dann **Monitor** ausführen.
+   UART-Monitor: **115200 Baud**. Bei einem S3-Board den USB-UART-Anschluss
+   des Boards verwenden (UART0/stdout), nicht nur den nativen USB-Port.
+5. Standardboard: ESP32 Dev Module. Für ESP32-S3-DevKitC-1 das Environment
+   `esp32s3` auswählen oder in platformio.ini default_envs ändern.
+   Andere BLE-fähige Boards benötigen ggf. eine angepasste board-ID.
+
+Alternativ im PlatformIO-Terminal:
+
+```sh
+pio run -e esp32dev
+pio run -e esp32dev -t upload
+pio device monitor -b 115200
+```
+
+Geräteauswahl: `BLUETTI_MAC` in src/main.cpp leer lassen, wenn nur eine
+Elite 300 sichtbar ist. Bei mehreren Geräten die BLE-MAC-Adresse
+(z. B. AA:BB:CC:DD:EE:FF, nicht die Seriennummer) eintragen. Das Projekt
+ermittelt zusätzlich den BLE-Adresstyp per Scan.
+
+## Beispieldaten (nur demonstrativ)
+
+```
+[10245 ms] Elite 300 (aa:bb:cc:dd:ee:ff)
+SOC:           86 %
+AC Eingang:    0 W
+DC/PV Eingang: 220 W
+AC Ausgang:    95 W (AN)
+DC Ausgang:    20 W (AN)
+Leistungsbilanz: +105 W
+```
+
+DC/PV Eingang umfasst auch andere DC-Quellen; die Bilanz ist die Differenz
+Ein-/Ausgangsleistung, nicht die gemessene Batterieleistung (Verluste fehlen).
+
+## Projektstruktur
+
+- platformio.ini: Arduino/ESP32, NimBLE 2.3.8, UART-Monitor.
+- src/main.cpp: Testanwendung mit printf.
+- lib/BluettiElite300/src/BluettiElite300.h und .cpp: BLE-/Krypto-Klasse.
+- lib/BluettiElite300/src/BluettiProtocol.h: CRC, Frame- und Antwortprüfung.
+- tests/protocol_test.cpp: hardwareunabhängiger C++-Test.
+
+## API
+
+```cpp
+BluettiElite300 bluetti;
+bluetti.begin("", 3000);       // automatische Suche, 3 s Pause nach jedem Poll
+if (bluetti.update()) {
+    auto values = bluetti.data();
+    printf("SOC: %u %%\n", unsigned(values.soc));
+}
+// bluetti.fresh() prüft Gültigkeit und Alter.
+// bluetti.readRegisters(102, 1, &raw) erlaubt weitere FC3-Leseabfragen,
+// nachdem die verschlüsselte Verbindung hergestellt wurde.
+// bluetti.end() beendet die Verbindung.
+```
+
+Klassenmethoden nur aus einem Arduino-Task aufrufen. Scan, connect() und
+Handshake sind blockierend; im einfachen Testprojekt bewusst kein weiterer
+FreeRTOS-Worker. Bei einem ungültigen oder fehlenden Modbus-Frame wird die
+Verbindung getrennt, der letzte Snapshot als ungültig markiert und nach
+4 s erneut versucht. Keine Nullwerte als Ersatz für ausgefallene Messwerte.
+
+| Register | Daten |
+|---|---|
+| 102 | SOC, % |
+| 140 | DC-Ausgang, W |
+| 142 | AC-Ausgang, W |
+| 144 | DC-/PV-Eingang, W |
+| 146 | AC-Eingang, W |
+| 2011 | AC-Ausgang an/aus |
+| 2012 | DC-Ausgang an/aus |
+| 110–115 | Modellkennung (EL300), beim Verbindungsaufbau geprüft |
+
+## Teststatus / Grenzen
+
+- Der Host-Test prüft Modbus-CRC (bekannter Standardvektor), FC3-Request,
+  Antwort, beschädigte und unvollständige Antworten, Exception,
+  Handshake-Prüfsumme und berechnete AES-Rahmenlängen.
+- Einen vollständigen ESP32-Build konnte ich in dieser Umgebung nicht
+  durchführen (PlatformIO/Arduino-Toolchain nicht installiert). Auch
+  BLE-Handshake und Register wurden hier nicht an echter Hardware geprüft.
+- Das Protokoll basiert auf öffentlich dokumentierten Community-Erkenntnissen,
+  keine offizielle ESP32-SDK-Unterstützung. Firmware-Updates können es ändern.
+- Bluetooth-Krypto verwendet die für das Geräteprotokoll öffentlich
+  dokumentierten gemeinsamen Schlüssel; das ist kein Ersatz für eine
+  moderne, individuelle Authentisierung.
+- Auf dem ESP32-S2 und anderen Chips ohne BLE funktioniert es nicht.
+
+Host-Test mit g++ (optional):
+```sh
+g++ -std=c++11 -Wall -Wextra -Werror tests/protocol_test.cpp -o protocol_test
+./protocol_test
+```
+
+Quellen:
+- Elite-300-spezifische BLE- und Register-Dokumentation:
+  https://github.com/iamburny/bluetti-hmi-screen/blob/HEAD/docs/BLUETTI.md
+- Community V2-Protokoll / Verschlüsselung (MIT):
+  https://github.com/Patrick762/bluetti-bt-lib
+- AES-Framing ergänzend:
+  https://github.com/j4m3z0r/bluetti-monitor/blob/master/PROTOCOL.md
+- NimBLE-Arduino 2.x:
+  https://github.com/h2zero/NimBLE-Arduino
