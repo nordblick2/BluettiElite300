@@ -212,17 +212,21 @@ alone is not proof of its meaning, units or availability on every firmware.
 
 - [ ] **Battery temperature (6007, 6305):** confirm the encoding and units
   against an independent temperature measurement or documented register map.
-  Current raw values are 61 and 60/61; do not assume Celsius or Fahrenheit.
+  The pack word rose from 61 to 62 while the two candidate sensor bytes
+  rose from 61/60 to 62/61; do not assume Celsius, Fahrenheit or an offset.
 - [ ] **Pack current (6004):** capture the register during mains charging and
   compare against the home-summary magnitude (101). Confirm scaling and
   whether the pack register uses a sign or a separate direction field.
+  Under a 59 W AC load, 6004 matched 101 exactly at 98, 95 and 96
+  (9.8, 9.5 and 9.6 A); 6009 matched the discharge state (2).
 - [ ] **Pack state of health (6006):** independently verify the probable
   percentage field; the observed value of 100 is not conclusive.
 - [ ] **DC/PV input voltage/current (1213–1214):** compare against the display
   or a known DC/solar input while charging; idle words alone are insufficient.
 - [ ] **Lifetime energy counters (150–157):** compare the increments against
   measured charging/output energy; verify all four counter assignments,
-  scaling and word order.
+  scaling and word order. The AC charging counter rose from 2.4 to
+  2.5 kWh after the grid-charge test, supporting but not proving its mapping.
 - [ ] **Remaining time (104–105):** both registers mirrored each other in
   the observed charge and discharge captures. Check additional operating
   states to determine whether they ever differ.
@@ -233,9 +237,12 @@ alone is not proof of its meaning, units or availability on every firmware.
 - [ ] **Additional pack/sub-pack words:** identify the remaining unknown
   fields in 6000–6012 and 6300–6315, including possible BMS limits and
   sensor/status metadata.
-- [ ] **Firmware validation:** flash the new decoded battery/cell-group
-  output on the ESP32-H2 Super Mini and compare it with the original raw
-  register logs during idle, charging and discharging.
+- [x] **Firmware validation (discharge):** the updated decoded battery and
+  cell-group output ran on the ESP32-H2 Super Mini under a 59 W load.
+  Reported pack voltage was 10.00 V; the cell groups totaled 10.007 V
+  and differed by at most 1 mV in the supplied captures.
+- [ ] **Firmware validation (idle and charging):** repeat the decoded
+  battery/cell-group output check in these two operating states.
 
 No writes, fault injection, or battery disassembly are required. Individual
 parallel-cell voltages are not assumed to be available: three series cell-group
@@ -275,8 +282,10 @@ on an ESP32-H2 Super Mini using this configuration.
 
 The encrypted handshake, base readings, extended AC/flow readings and raw
 battery/cell-group blocks were hardware-validated by the project owner on an
-ESP32-H2 Super Mini. The new decoded battery and cell-group output still
-needs a device test. The host telemetry test replays the owner's load and
+ESP32-H2 Super Mini. The decoded battery and cell-group output was also
+hardware-validated under a 59 W AC load (10.00 V, 9.5–9.8 A, cell groups
+3335–3336 mV); the new output still needs idle and charging tests.
+The host telemetry test replays the owner's load and
 grid-charging register captures. PlatformIO and an Arduino
 toolchain were not available in the development environment, so this revision
 has not been compiled for the ESP32 here. Hardware-independent tests:
