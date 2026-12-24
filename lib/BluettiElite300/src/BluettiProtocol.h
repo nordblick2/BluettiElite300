@@ -42,18 +42,11 @@ inline bool validKex(const uint8_t* p, size_t n) {
     return n >= 6 && p[0]==0x2a && p[1]==0x2a &&
         n == size_t(p[3])+6 && sum16(p+2,n-4)==be16(p+n-2);
 }
-// Some EL300 firmware sends a non-additive trailer on encrypted KEX.
-// Only these two narrowly defined messages may proceed to the mandatory
-// cryptographic/state checks in the caller despite a checksum mismatch.
-enum class KexCheck { Valid, BadStructure, InvalidChecksum, AdvisoryChecksum };
-inline KexCheck checkKex(const uint8_t* p, size_t n, bool encrypted, bool peerVerified) {
+// Reject corrupted KEX frames before any cryptographic or state processing.
+enum class KexCheck { Valid, BadStructure, InvalidChecksum };
+inline KexCheck checkKex(const uint8_t* p, size_t n) {
     if (!p || n<6 || p[0]!=0x2a || p[1]!=0x2a || n!=size_t(p[3])+6)
         return KexCheck::BadStructure;
-    if (validKex(p,n)) return KexCheck::Valid;
-    if (encrypted && p[2]==4 && p[3]==128)
-        return KexCheck::AdvisoryChecksum; // must still verify ECDSA over the peer key + IV
-    if (encrypted && peerVerified && p[2]==6 && p[3]==1 && p[4]==0)
-        return KexCheck::AdvisoryChecksum; // only after verified peer and cached reply
-    return KexCheck::InvalidChecksum;
+    return validKex(p,n) ? KexCheck::Valid : KexCheck::InvalidChecksum;
 }
 }

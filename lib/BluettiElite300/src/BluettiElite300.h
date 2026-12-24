@@ -44,7 +44,7 @@ public:
     // Read a contiguous block; maximum 60 registers. No FC6/write API.
     bool readRegisters(uint16_t address, uint16_t count, uint16_t* out);
     void end();
-    // Diagnostic output: handshake headers/status and public peer captures; never session/private keys.
+    // Diagnostic output: handshake headers/status only; never full payloads or session/private keys.
     void setDebug(bool enabled = true) { debug_ = enabled; }
     bool connected() const;
     bool fresh(uint32_t maxAgeMs = 15000) const;
@@ -72,11 +72,10 @@ private:
     uint8_t exception_ = 0;
     void trace(const char* fmt, ...) const;
     void tracePrefix(const char* label, const uint8_t* data, size_t length) const;
-    void tracePublicCapture(const Bytes& wire) const;
     bool rejectKex(const char* why);
     bool establish();
     bool handshake();
-    bool handleKex(const Bytes& p, bool encrypted);
+    bool handleKex(const Bytes& p);
     bool send(const Bytes& frame);
     bool nextFrame(Bytes& frame, uint32_t timeoutMs);
     bool fail(Error e);

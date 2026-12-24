@@ -146,17 +146,6 @@ void BluettiElite300::tracePrefix(const char* label, const uint8_t* p, size_t le
     printf("\n");
     fflush(stdout);
 }
-void BluettiElite300::tracePublicCapture(const Bytes& wire) const {
-    if(!debug_) return;
-    // Only the four-byte public challenge and the encrypted peer public-key frame.
-    // Never log the derived key, our private key, or post-handshake traffic.
-    printf("[EL300] KEX capture nonce=");
-    for(size_t i=0;i<sizeof(nonce_);++i) printf("%02X",unsigned(nonce_[i]));
-    printf(" peerWire=");
-    for(auto byte:wire) printf("%02X",unsigned(byte));
-    printf("\n");
-    fflush(stdout);
-}
 bool BluettiElite300::rejectKex(const char* why) {
     trace("KEX rejected: %s", why);
     return fail(Error::HandshakeInvalid);
@@ -169,6 +158,7 @@ bool BluettiElite300::begin(const char* mac,uint32_t pollMs) {
     interval_=std::max(uint32_t(1000),pollMs);
     if (!NimBLEDevice::isInitialized()) NimBLEDevice::init("Elite300Reader");
     NimBLEDevice::setMTU(247);
+    trace("NimBLE-Arduino: %s", NimBLEDevice::getVersion());
     const bool aes128=kat::testCbc(aes,false);
     const bool aes256=kat::testCbc(aes,true);
     if(debug_) {
@@ -423,7 +413,7 @@ bool BluettiElite300::makeKeyReply(const uint8_t* payload) {
     trace("KEX public key reply sent");
     return true;
 }
-bool BluettiElite300::handleKex(const Bytes& p, bool encrypted) {
+bool BluettiElite300::handleKex(const Bytes& p) {
     if(p.size()<6 || p[0]!=0x2a || p[1]!=0x2a) {
         trace("KEX decoded frame: len=%u, missing magic",unsigned(p.size()));
         return rejectKex("short message or wrong magic");
@@ -433,11 +423,9 @@ bool BluettiElite300::handleKex(const Bytes& p, bool encrypted) {
     const auto received=be16(p.data()+p.size()-2);
     trace("KEX decoded: type=%02X declared=%u actual=%u checksum=%04X expected=%04X",
           unsigned(p[2]),unsigned(p[3]),unsigned(actual),unsigned(received),unsigned(computed));
-    const auto check=checkKex(p.data(),p.size(),encrypted,!cachedReply_.empty());
+    const auto check=checkKex(p.data(),p.size());
     if(check==KexCheck::BadStructure) return rejectKex("KEX body length mismatch");
     if(check==KexCheck::InvalidChecksum) return rejectKex("KEX checksum mismatch");
-    if(check==KexCheck::AdvisoryChecksum)
-        trace("KEX warning: encrypted trailer mismatch; cryptographic/state checks still required");
 
     const uint8_t* payload=p.data()+4;
     switch(p[2]) {
@@ -488,11 +476,7 @@ bool BluettiElite300::handshake() {
             trace("KEX unexpected cleartext type=%02X",unsigned(p[2]));
             return rejectKex("unexpected cleartext message after challenge");
         }
-        // A public capture enables independent desktop decryption when the
-        // device's peer-key trailer is unexpected, without logging any secrets.
-        if(!plain && p.size()>=4 && p[0]==0x2a && p[1]==0x2a && p[2]==4 &&
-           !validKex(p.data(),p.size())) tracePublicCapture(wire);
-        if(!handleKex(p,!plain)) return false;
+        if(!handleKex(p)) return false;
     }
     trace("KEX complete after %lu ms",(unsigned long)(millis()-start));
     return true;

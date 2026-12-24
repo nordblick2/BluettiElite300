@@ -17,8 +17,11 @@ Keine Cloud, kein WLAN, kein MQTT, keine Modbus-Schreibbefehle.
    UART-Monitor: **115200 Baud**. Auf dem H2-DevKitM-1 den mit
    USB **to UART** gekennzeichneten Anschluss verwenden (UART0/stdout),
    nicht den nativen USB-Serial/JTAG-Anschluss. Gleiches gilt beim S3.
-5. Standardboard ist nun das **ESP32-H2-DevKitM-1** (4 MB Flash).
-   Falls dein H2-Board abweicht, die passende board-ID setzen.
+5. Für das **ESP32-H2 Super Mini** (mit 4 MB Flash) und das DevKitM-1
+   verwenden wir das Environment `esp32h2` mit der Board-ID
+   `esp32-h2-devkitm-1`. Das Projekt nutzt keine boardspezifischen GPIOs.
+   Beim Super Mini den bereits funktionierenden seriellen Anschluss beibehalten;
+   die UART/USB-Einstellungen wurden nicht geändert.
    Die bisherigen Environments `esp32dev` und `esp32s3` bleiben verfügbar.
 
 ### Build-Umgebungen
@@ -30,14 +33,14 @@ Keine Cloud, kein WLAN, kein MQTT, keine Modbus-Schreibbefehle.
 | esp32s3 | esp32-s3-devkitc-1 | espressif32 6.12.0 / Arduino 2.0.17 |
 
 Der H2 nutzt ausschließlich BLE; WLAN ist weder vorhanden noch erforderlich.
-NimBLE-Arduino bleibt auf Version 2.3.8 festgelegt. Die Krypto-Klasse
+NimBLE-Arduino ist auf Version 2.5.1 festgelegt (mindestens 2.4.0 erforderlich). Die Krypto-Klasse
 enthält die API-Unterscheidung zwischen mbedTLS 2.x und 3.x bereits.
 Die Testanwendung setzt den Arduino-Loop-Stack auf 20 KiB für BLE/ECC.
 
 Alternativ im PlatformIO-Terminal:
 
 ```sh
-pio run -e esp32h2
+pio run -e esp32h2 -t clean
 pio run -e esp32h2 -t upload
 pio device monitor -e esp32h2
 ```
@@ -56,23 +59,20 @@ und ein ECDSA-Selbsttest direkt beim Start. Der bisherige native CBC-Pfad
 wird für öffentliche Testvektoren mit 2/6-Byte-Versatz verglichen.
 Die eigentliche Kommunikation verwendet CBC-Verkettung über ausgerichtete
 einzelne mbedTLS-AES-Blöcke, um mögliche DMA-/Alignment-Probleme des H2
-auszuschließen. Bei einem abweichenden Peer-Key-Trailer zeichnet der
-Debugmodus nur die öffentliche Challenge und den verschlüsselten
-Peer-Key-Handshake auf (KEX capture), keine Sitzungsgeheimnisse. Es werden keine privaten
-Schlüssel, AES-Schlüssel oder vollständigen entschlüsselten Nutzdaten
-ausgegeben. Bei einem Fehler bitte alle Zeilen mit `[EL300]` ab
-`Connected` bis `KEX rejected` bzw. `Error` prüfen.
-Mit `bluetti.setDebug(false)` lassen sich die Zusatzmeldungen abschalten.
+auszuschließen. Es werden nur Rahmenheader, Längen und Statusinformationen
+ausgegeben, keine vollständigen Payloads oder Schlüssel. Mit
+`bluetti.setDebug(false)` lassen sich die Zusatzmeldungen abschalten.
 
-Bei einer beobachteten EL300-Firmware meldete ein korrekt gerahmter,
-verschlüsselter öffentlicher Schlüssel eine abweichende additive Prüfsumme.
-Wie in der Community-Referenz bluetti-bt-lib wird dieser Trailer als
-Warnung behandelt, allerdings ausschließlich bei verschlüsselten
-KEX-Typen 04 (128 Bytes) und 06 (Erfolg nach verifiziertem Peer).
-Die ECDSA-Signatur (Peer-Key + Challenge-IV), Modellprüfung,
-Modbus-CRC und erwartete Rahmenlängen bleiben zwingend. Auch eine
-wiederholte Schlüsselanfrage wird vor erneuter Antwort signaturgeprüft.
-Ein fehlerhafter Trailer in der Klartext-Challenge führt weiter zum Abbruch.
+### Empfangsfehler bei langen BLE-Notifications
+
+NimBLE 2.3.8 las die Gesamtlänge verketteter mbufs aus dem ersten
+Speichersegment. Das kann eine 146-Byte-Notification beschädigen.
+Der beobachtete Prüfsummenfehler ließ sich mit einer unabhängigen
+Desktop-AES-Entschlüsselung reproduzieren. NimBLE 2.4.0 korrigiert laut
+[Release Notes](https://github.com/h2zero/NimBLE-Arduino/releases/tag/2.4.0)
+diesen Empfangsfehler; hier wird 2.5.1 verwendet. Die additive KEX-Prüfsumme,
+ECDSA-Signatur, Modellprüfung, Modbus-CRC und Rahmenlängen werden zwingend
+validiert. Die Startmeldung `NimBLE-Arduino: 2.5.1` dient der Kontrolle.
 
 ## Beispieldaten (nur demonstrativ)
 
@@ -91,7 +91,7 @@ Ein-/Ausgangsleistung, nicht die gemessene Batterieleistung (Verluste fehlen).
 
 ## Projektstruktur
 
-- platformio.ini: ESP32-H2/ESP32/ESP32-S3, NimBLE 2.3.8, UART-Monitor.
+- platformio.ini: ESP32-H2/ESP32/ESP32-S3, NimBLE 2.5.1, UART-Monitor.
 - src/main.cpp: Testanwendung mit printf.
 - lib/BluettiElite300/src/BluettiElite300.h und .cpp: BLE-/Krypto-Klasse.
 - lib/BluettiElite300/src/BluettiProtocol.h: CRC, Frame- und Antwortprüfung.
