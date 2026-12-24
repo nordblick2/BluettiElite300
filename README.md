@@ -1,4 +1,4 @@
-# Bluetti Elite 300 – ESP32 BLE-Testprojekt (VS Code / PlatformIO)
+# Bluetti Elite 300 – ESP32-H2 BLE-Testprojekt (VS Code / PlatformIO)
 
 Ein kleines lokales Arduino-C++-Projekt. Die wiederverwendbare Klasse
 `BluettiElite300` sucht die Powerstation, öffnet eine BLE-Verbindung,
@@ -8,24 +8,38 @@ Keine Cloud, kein WLAN, kein MQTT, keine Modbus-Schreibbefehle.
 
 ## Start
 
-1. ZIP entpacken und den Ordner `BluettiElite300-VSCode` in VS Code öffnen.
+1. Repository klonen und dessen Projektordner in VS Code öffnen.
 2. Die Erweiterung **PlatformIO IDE** installieren. Beim ersten Build lädt sie
    das ESP32-SDK und NimBLE-Arduino herunter.
 3. ESP32 per USB anschließen, Elite 300 einschalten und Bluetooth aktivieren.
    Die Bluetti-Handy-App vorher schließen bzw. deren BLE-Verbindung trennen.
 4. In PlatformIO **Build**, dann **Upload**, dann **Monitor** ausführen.
-   UART-Monitor: **115200 Baud**. Bei einem S3-Board den USB-UART-Anschluss
-   des Boards verwenden (UART0/stdout), nicht nur den nativen USB-Port.
-5. Standardboard: ESP32 Dev Module. Für ESP32-S3-DevKitC-1 das Environment
-   `esp32s3` auswählen oder in platformio.ini default_envs ändern.
-   Andere BLE-fähige Boards benötigen ggf. eine angepasste board-ID.
+   UART-Monitor: **115200 Baud**. Auf dem H2-DevKitM-1 den mit
+   USB **to UART** gekennzeichneten Anschluss verwenden (UART0/stdout),
+   nicht den nativen USB-Serial/JTAG-Anschluss. Gleiches gilt beim S3.
+5. Standardboard ist nun das **ESP32-H2-DevKitM-1** (4 MB Flash).
+   Falls dein H2-Board abweicht, die passende board-ID setzen.
+   Die bisherigen Environments `esp32dev` und `esp32s3` bleiben verfügbar.
+
+### Build-Umgebungen
+
+| Environment | Board | Arduino-Plattform |
+|---|---|---|
+| esp32h2 (Standard) | esp32-h2-devkitm-1 | pioarduino 55.03.35 / Arduino 3.3.5 |
+| esp32dev | esp32dev | espressif32 6.12.0 / Arduino 2.0.17 |
+| esp32s3 | esp32-s3-devkitc-1 | espressif32 6.12.0 / Arduino 2.0.17 |
+
+Der H2 nutzt ausschließlich BLE; WLAN ist weder vorhanden noch erforderlich.
+NimBLE-Arduino bleibt auf Version 2.3.8 festgelegt. Die Krypto-Klasse
+enthält die API-Unterscheidung zwischen mbedTLS 2.x und 3.x bereits.
+Die Testanwendung setzt den Arduino-Loop-Stack auf 20 KiB für BLE/ECC.
 
 Alternativ im PlatformIO-Terminal:
 
 ```sh
-pio run -e esp32dev
-pio run -e esp32dev -t upload
-pio device monitor -b 115200
+pio run -e esp32h2
+pio run -e esp32h2 -t upload
+pio device monitor -e esp32h2
 ```
 
 Geräteauswahl: `BLUETTI_MAC` in src/main.cpp leer lassen, wenn nur eine
@@ -50,7 +64,7 @@ Ein-/Ausgangsleistung, nicht die gemessene Batterieleistung (Verluste fehlen).
 
 ## Projektstruktur
 
-- platformio.ini: Arduino/ESP32, NimBLE 2.3.8, UART-Monitor.
+- platformio.ini: ESP32-H2/ESP32/ESP32-S3, NimBLE 2.3.8, UART-Monitor.
 - src/main.cpp: Testanwendung mit printf.
 - lib/BluettiElite300/src/BluettiElite300.h und .cpp: BLE-/Krypto-Klasse.
 - lib/BluettiElite300/src/BluettiProtocol.h: CRC, Frame- und Antwortprüfung.
@@ -96,6 +110,8 @@ Verbindung getrennt, der letzte Snapshot als ungültig markiert und nach
 - Einen vollständigen ESP32-Build konnte ich in dieser Umgebung nicht
   durchführen (PlatformIO/Arduino-Toolchain nicht installiert). Auch
   BLE-Handshake und Register wurden hier nicht an echter Hardware geprüft.
+  Dies gilt auch für das neue H2-Environment: noch kein H2-Firmware-Build
+  und kein Hardwaretest.
 - Das Protokoll basiert auf öffentlich dokumentierten Community-Erkenntnissen,
   keine offizielle ESP32-SDK-Unterstützung. Firmware-Updates können es ändern.
 - Bluetooth-Krypto verwendet die für das Geräteprotokoll öffentlich
@@ -118,3 +134,7 @@ Quellen:
   https://github.com/j4m3z0r/bluetti-monitor/blob/master/PROTOCOL.md
 - NimBLE-Arduino 2.x:
   https://github.com/h2zero/NimBLE-Arduino
+- Arduino-3.x-Plattform für ESP32-H2:
+  https://github.com/pioarduino/platform-espressif32
+- ESP32-H2-DevKitM-1-Anschlüsse:
+  https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32h2/esp32-h2-devkitm-1/user_guide.html

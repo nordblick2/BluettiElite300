@@ -2,6 +2,11 @@
 #include <BluettiElite300.h>
 #include <cstdio>
 
+// ECDSA/ECDH and BLE run in the Arduino loop task.
+#if defined(SET_LOOP_TASK_STACK_SIZE)
+SET_LOOP_TASK_STACK_SIZE(20 * 1024);
+#endif
+
 BluettiElite300 bluetti;
 
 // Leer = automatische Suche nach genau einer EL300.
@@ -10,6 +15,7 @@ constexpr const char* BLUETTI_MAC = "";
 constexpr uint32_t POLL_INTERVAL_MS = 3000;
 
 void setup() {
+    // UART0 is the printf console; use the USB-to-UART connector on H2 DevKitM-1.
     Serial.begin(115200);
     delay(500);
     printf("\nBluetti Elite 300 | BLE telemetry test\n");
