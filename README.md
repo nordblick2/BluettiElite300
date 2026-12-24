@@ -126,6 +126,82 @@ void loop() {
 Call all methods from a single Arduino task. Scanning, connecting, handshaking
 and polling are blocking. The poll interval starts after a completed poll.
 
+### Measurement change callbacks
+
+Register a callback with `onChange(MeasurementType, callback)` or use the
+corresponding convenience method, for example `onChangeAcOutput(callback)`.
+A callback has signature `void(BluettiElite300*)` and receives the reader
+instance, so it can access the entire current snapshot through `data()`.
+Function pointers, lambdas (including captured state) and compatible
+`std::function` objects are supported.
+
+```cpp
+void onAcOutputChanged(BluettiElite300* device) {
+    const auto d = device->data();
+    printf("AC output: %u W (SOC %u %%)\n",
+           unsigned(d.acOutputW), unsigned(d.soc));
+}
+
+// Register before or after begin().
+bluetti.onChangeAcOutput(onAcOutputChanged);
+
+// Equivalent generic form (replaces the AC-output registration above).
+bluetti.onChange(MeasurementType::AcOutput, onAcOutputChanged);
+
+bluetti.onChange(BluettiElite300::MeasurementType::Soc,
+    [](BluettiElite300* device) {
+        printf("SOC changed: %u %%\n", unsigned(device->data().soc));
+    });
+
+// Remove one registration, or all registrations.
+bluetti.removeOnChange(MeasurementType::AcOutput);
+bluetti.clearChangeCallbacks();
+```
+
+The example in
+[`lib/BluettiElite300/examples/Monitoring/Monitoring.ino`](lib/BluettiElite300/examples/Monitoring/Monitoring.ino)
+shows a complete sketch. Continue calling `update()` or `pollNow()`; callbacks
+do not initiate additional BLE traffic and do not require another task.
+
+**Notification semantics**
+
+- Each measurement has one callback slot. A generic registration and its
+  convenience method use the same slot; registering again replaces it
+  and resets its baseline. Passing `nullptr` removes it.
+- The first available value after registration or reconnect notifies once,
+  including zero and false. Later notifications occur only for a changed
+  value or a change between available and unavailable in a successful
+  snapshot. The first unavailable value is ignored. No calls are made for
+  failed polls or changes in timestamp alone.
+- Notifications compare the exact stored integer/enum values (no deadband).
+  `CellGroups` compares all three millivolt values; `RemainingTime`
+  includes charging/discharging direction as well as minutes.
+- All callbacks run synchronously, in measurement-enum order, on the
+  calling task, after the complete successful snapshot is published and
+  the poll status is updated. Use `data()`, `fresh()` and other read-only
+  accessors. Keep callbacks short; avoid blocking or destroying the reader.
+  Recursive polling, BLE register access and begin/end calls during
+  callback dispatch are ignored/rejected.
+- A callback may unregister or replace itself. Changes to other
+  registrations take effect immediately; a later slot may notify during
+  the same poll. Registration survives `end()`/`begin()` and reconnects
+  unless explicitly removed; the measurement baselines are reset.
+- Raw diagnostic blocks that are sampled in rotation do not have change
+  callbacks. The decoded and individually named raw temperature fields do.
+
+| Group | `MeasurementType` values (also suffixes of `onChange...`) |
+|---|---|
+| Core | `Soc`, `AcInput`, `DcInput`, `AcOutput`, `DcOutput`, `AcOutputEnabled`, `DcOutputEnabled`, `PowerBalance` |
+| State and time | `PowerFlow`, `TimeToFull`, `TimeToEmpty`, `RemainingTime`, `GridConnected` |
+| AC measurements | `AcInputVoltage`, `AcInputCurrent`, `AcOutputVoltage`, `AcOutputCurrent`, `AcOutputFrequency` |
+| Battery and pack | `BatteryVoltage`, `BatteryCurrent`, `BatteryPower`, `PackVoltage`, `PackCurrent`, `PackFlow`, `PackSoc`, `PackSoh` |
+| Cell groups and unscaled temperature candidates | `CellGroups`, `PackTemperatureRaw`, `CellTemperatureRaw` |
+| Energy (provisional map) | `DcOutputEnergy`, `AcOutputEnergy`, `DcChargeEnergy`, `AcChargeEnergy` |
+
+`AcOutput` refers to power in watts; `AcOutputEnabled` refers to the
+on/off state. Current callbacks monitor the magnitude; subscribe to
+the appropriate flow event for direction changes.
+
 ### Required and optional reads
 
 The original three required telemetry reads are unchanged. Extra blocks are
@@ -259,6 +335,10 @@ alone is not proof of its meaning, units or availability on every firmware.
 - [ ] **Firmware validation (idle and new pack fields):** repeat the decoded
   output check in idle; confirm the newly added pack current/flow output.
 
+- [ ] **Monitoring hardware test:** verify that the callback example runs
+  on the ESP32-H2 Super Mini, including initial values, load changes and
+  reconnect behavior.
+
 No writes, fault injection, or battery disassembly are required. Individual
 parallel-cell voltages are not assumed to be available: three series cell-group
 voltages are already decoded.
@@ -291,7 +371,9 @@ on an ESP32-H2 Super Mini using this configuration.
 - `lib/BluettiElite300/src/BluettiElite300.{h,cpp}`: BLE/crypto class.
 - `lib/BluettiElite300/src/BluettiTelemetry.h`: snapshot and pure register decoding.
 - `lib/BluettiElite300/src/BluettiProtocol.h`: CRC, frame and response validation.
-- `tests/`: host-side protocol, telemetry and AES-CBC tests.
+- `lib/BluettiElite300/src/BluettiMonitor.h`: measurement events and callback dispatch.
+- `lib/BluettiElite300/examples/Monitoring/Monitoring.ino`: monitoring sketch.
+- `tests/`: host-side protocol, telemetry, monitoring and AES-CBC tests.
 
 ## Tests and limitations
 
@@ -300,7 +382,10 @@ battery/cell-group blocks were hardware-validated by the project owner on an
 ESP32-H2 Super Mini. The decoded battery and cell-group output was also
 hardware-validated under a 59 W AC load (10.00 V, 9.5–9.8 A, cell groups
 3335–3336 mV) and during mains charging (10.14–10.16 V, 73.2–73.7 A).
-The new pack current/flow output and the idle case still need device tests.
+The new pack current/flow output, monitoring callbacks and the idle case
+still need device tests. The host monitoring test covers initial values,
+changes, optional availability, baseline reset, replacement/removal,
+mutable callback state and recursive dispatch protection.
 The host telemetry test replays the owner's load and
 grid-charging register captures. PlatformIO and an Arduino
 toolchain were not available in the development environment, so this revision
@@ -311,6 +396,8 @@ g++ -std=c++11 -Wall -Wextra -Werror tests/protocol_test.cpp -o protocol_test
 ./protocol_test
 g++ -std=c++11 -Wall -Wextra -Werror tests/telemetry_test.cpp -o telemetry_test
 ./telemetry_test
+g++ -std=c++11 -Wall -Wextra -Werror tests/monitor_test.cpp -o monitor_test
+./monitor_test
 # Optional: requires OpenSSL development headers.
 g++ -std=c++11 -Wall -Wextra -Werror tests/crypto_test.cpp -lcrypto -o crypto_test
 ./crypto_test

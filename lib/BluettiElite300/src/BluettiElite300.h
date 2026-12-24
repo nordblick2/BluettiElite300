@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include "BluettiTelemetry.h"
+#include "BluettiMonitor.h"
 #include <NimBLEDevice.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -11,6 +12,8 @@
 class BluettiElite300 {
 public:
     using Telemetry = BluettiElite300Telemetry;
+    using MeasurementType = BluettiMeasurementType;
+    using ChangeCallback = std::function<void(BluettiElite300*)>;
     enum class Error {
         None, NotStarted, NoDevice, MultipleDevices, Connect, Gatt, Subscribe,
         HandshakeTimeout, HandshakeInvalid, Crypto, WrongModel, Disconnected,
@@ -39,6 +42,51 @@ public:
     bool connected() const;
     bool fresh(uint32_t maxAgeMs = 15000) const;
     Telemetry data() const { return data_; }
+    // Register or replace one callback per measurement; nullptr removes it.
+    // Called synchronously after a successful poll, with the current snapshot.
+    // First available value, exact changes and availability changes notify.
+    // Callbacks must not initiate BLE I/O, block, or destroy this instance.
+    bool onChange(MeasurementType type, ChangeCallback callback) {
+        return monitor_.onChange(type,std::move(callback));
+    }
+    bool removeOnChange(MeasurementType type) { return onChange(type,nullptr); }
+    void clearChangeCallbacks() { monitor_.clear(); }
+
+    // Convenience methods use the same registration slots as onChange().
+    bool onChangeSoc(ChangeCallback cb) { return onChange(MeasurementType::Soc,std::move(cb)); }
+    bool onChangeAcInput(ChangeCallback cb) { return onChange(MeasurementType::AcInput,std::move(cb)); }
+    bool onChangeDcInput(ChangeCallback cb) { return onChange(MeasurementType::DcInput,std::move(cb)); }
+    bool onChangeAcOutput(ChangeCallback cb) { return onChange(MeasurementType::AcOutput,std::move(cb)); }
+    bool onChangeDcOutput(ChangeCallback cb) { return onChange(MeasurementType::DcOutput,std::move(cb)); }
+    bool onChangeAcOutputEnabled(ChangeCallback cb) { return onChange(MeasurementType::AcOutputEnabled,std::move(cb)); }
+    bool onChangeDcOutputEnabled(ChangeCallback cb) { return onChange(MeasurementType::DcOutputEnabled,std::move(cb)); }
+    bool onChangePowerBalance(ChangeCallback cb) { return onChange(MeasurementType::PowerBalance,std::move(cb)); }
+    bool onChangePowerFlow(ChangeCallback cb) { return onChange(MeasurementType::PowerFlow,std::move(cb)); }
+    bool onChangeTimeToFull(ChangeCallback cb) { return onChange(MeasurementType::TimeToFull,std::move(cb)); }
+    bool onChangeTimeToEmpty(ChangeCallback cb) { return onChange(MeasurementType::TimeToEmpty,std::move(cb)); }
+    bool onChangeRemainingTime(ChangeCallback cb) { return onChange(MeasurementType::RemainingTime,std::move(cb)); }
+    bool onChangeGridConnected(ChangeCallback cb) { return onChange(MeasurementType::GridConnected,std::move(cb)); }
+    bool onChangeAcInputVoltage(ChangeCallback cb) { return onChange(MeasurementType::AcInputVoltage,std::move(cb)); }
+    bool onChangeAcInputCurrent(ChangeCallback cb) { return onChange(MeasurementType::AcInputCurrent,std::move(cb)); }
+    bool onChangeAcOutputVoltage(ChangeCallback cb) { return onChange(MeasurementType::AcOutputVoltage,std::move(cb)); }
+    bool onChangeAcOutputCurrent(ChangeCallback cb) { return onChange(MeasurementType::AcOutputCurrent,std::move(cb)); }
+    bool onChangeAcOutputFrequency(ChangeCallback cb) { return onChange(MeasurementType::AcOutputFrequency,std::move(cb)); }
+    bool onChangeBatteryVoltage(ChangeCallback cb) { return onChange(MeasurementType::BatteryVoltage,std::move(cb)); }
+    bool onChangeBatteryCurrent(ChangeCallback cb) { return onChange(MeasurementType::BatteryCurrent,std::move(cb)); }
+    bool onChangeBatteryPower(ChangeCallback cb) { return onChange(MeasurementType::BatteryPower,std::move(cb)); }
+    bool onChangePackVoltage(ChangeCallback cb) { return onChange(MeasurementType::PackVoltage,std::move(cb)); }
+    bool onChangePackCurrent(ChangeCallback cb) { return onChange(MeasurementType::PackCurrent,std::move(cb)); }
+    bool onChangePackFlow(ChangeCallback cb) { return onChange(MeasurementType::PackFlow,std::move(cb)); }
+    bool onChangePackSoc(ChangeCallback cb) { return onChange(MeasurementType::PackSoc,std::move(cb)); }
+    bool onChangePackSoh(ChangeCallback cb) { return onChange(MeasurementType::PackSoh,std::move(cb)); }
+    bool onChangePackTemperatureRaw(ChangeCallback cb) { return onChange(MeasurementType::PackTemperatureRaw,std::move(cb)); }
+    bool onChangeCellGroups(ChangeCallback cb) { return onChange(MeasurementType::CellGroups,std::move(cb)); }
+    bool onChangeCellTemperatureRaw(ChangeCallback cb) { return onChange(MeasurementType::CellTemperatureRaw,std::move(cb)); }
+    bool onChangeDcOutputEnergy(ChangeCallback cb) { return onChange(MeasurementType::DcOutputEnergy,std::move(cb)); }
+    bool onChangeAcOutputEnergy(ChangeCallback cb) { return onChange(MeasurementType::AcOutputEnergy,std::move(cb)); }
+    bool onChangeDcChargeEnergy(ChangeCallback cb) { return onChange(MeasurementType::DcChargeEnergy,std::move(cb)); }
+    bool onChangeAcChargeEnergy(ChangeCallback cb) { return onChange(MeasurementType::AcChargeEnergy,std::move(cb)); }
+
     Error lastError() const { return error_; }
     uint8_t modbusException() const { return exception_; }
     const char* errorText() const;
@@ -61,6 +109,7 @@ private:
     bool firstPoll_ = true, retrying_ = false;
     uint32_t interval_ = 3000, lastPoll_ = 0, lastFailure_ = 0;
     Telemetry data_;
+    bluetti_detail::MeasurementMonitor<BluettiElite300> monitor_;
     Error error_ = Error::NotStarted;
     uint8_t exception_ = 0;
     void trace(const char* fmt, ...) const;

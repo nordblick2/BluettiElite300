@@ -152,6 +152,7 @@ bool BluettiElite300::rejectKex(const char* why) {
 }
 
 bool BluettiElite300::begin(const char* mac,uint32_t pollMs) {
+    if(monitor_.dispatching()) return false;
     end();
     disabledOptional_=0; diagnosticIndex_=0;
     mac_=mac?mac:"";
@@ -191,8 +192,10 @@ void BluettiElite300::drop() {
     mbedtls_platform_zeroize(handshakeKey_,sizeof(handshakeKey_));
     mbedtls_platform_zeroize(sessionKey_,sizeof(sessionKey_));
     data_.valid=false;
+    monitor_.resetBaselines();
 }
 void BluettiElite300::end() {
+    if(monitor_.dispatching()) return;
     drop();
     if(queue_) {vQueueDelete(queue_);queue_=nullptr;}
     started_=false; retrying_=false; firstPoll_=true; peer_.clear();
@@ -209,16 +212,19 @@ bool BluettiElite300::fresh(uint32_t maxAgeMs) const {
     return connected() && data_.valid && uint32_t(millis()-data_.updatedMs)<=maxAgeMs;
 }
 bool BluettiElite300::update() {
+    if(monitor_.dispatching()) return false;
     if(!started_) {error_=Error::NotStarted;return false;}
     if (!firstPoll_ && connected() && uint32_t(millis()-lastPoll_)<interval_) return false;
     return pollNow();
 }
 bool BluettiElite300::pollNow() {
+    if(monitor_.dispatching()) return false;
     if(!started_) {error_=Error::NotStarted;return false;}
     if(retrying_ && uint32_t(millis()-lastFailure_)<RetryMs) return false;
     if(!connected() && !establish()) return false;
     if(!poll()) return false;
     lastPoll_=millis(); firstPoll_=false; retrying_=false; error_=Error::None;
+    monitor_.notify(this,data_);
     return true;
 }
 bool BluettiElite300::establish() {
@@ -483,6 +489,7 @@ bool BluettiElite300::handshake() {
     return true;
 }
 bool BluettiElite300::readRegisters(uint16_t address,uint16_t count,uint16_t* out) {
+    if(monitor_.dispatching()) return false;
     return readRegistersImpl(address,count,out,false);
 }
 bool BluettiElite300::readRegistersImpl(uint16_t address,uint16_t count,uint16_t* out,bool optional) {
