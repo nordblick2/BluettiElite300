@@ -1,6 +1,6 @@
 # Bluetti Elite 300 — ESP32 BLE telemetry (VS Code / PlatformIO)
 
-A small, local Arduino C++ project. The reusable `BluettiElite300` class
+A small, local Arduino C++ project. The reusable `Bluetti Elite 300` class
 discovers the power station, establishes an encrypted BLE session and reads
 telemetry using Modbus FC3. The test application prints each new snapshot
 using `printf()`. No cloud, Wi-Fi, MQTT or Modbus write commands are required.
