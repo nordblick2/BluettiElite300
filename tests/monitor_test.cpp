@@ -5,23 +5,23 @@
 struct Owner {
     BluettiElite300Telemetry data;
     bluetti_detail::MeasurementMonitor<Owner> monitor;
-    void publish() { monitor.notify(this,data); }
+    void publish() { monitor.notify(*this,data); }
 };
 
 int main() {
     using M=MeasurementType;
     Owner o;
     int acCalls=0, voltCalls=0, cellCalls=0, energyCalls=0, enabledCalls=0;
-    assert(o.monitor.onChange(M::AcOutput,[&](Owner* b){
-        assert(b==&o && b->data.valid && b->monitor.dispatching());
+    assert(o.monitor.onChange(M::AcOutput,[&](Owner& b){
+        assert(&b==&o && b.data.valid && b.monitor.dispatching());
         ++acCalls;
-        b->publish(); // Recursive dispatch is ignored.
+        b.publish(); // Recursive dispatch is ignored.
     }));
-    assert(o.monitor.onChange(M::AcOutputVoltage,[&](Owner*){++voltCalls;}));
-    assert(o.monitor.onChange(M::CellGroups,[&](Owner*){++cellCalls;}));
-    assert(o.monitor.onChange(M::AcChargeEnergy,[&](Owner*){++energyCalls;}));
-    assert(o.monitor.onChange(M::AcOutputEnabled,[&](Owner*){++enabledCalls;}));
-    assert(!o.monitor.onChange(M::Count,[](Owner*){}));
+    assert(o.monitor.onChange(M::AcOutputVoltage,[&](Owner&){++voltCalls;}));
+    assert(o.monitor.onChange(M::CellGroups,[&](Owner&){++cellCalls;}));
+    assert(o.monitor.onChange(M::AcChargeEnergy,[&](Owner&){++energyCalls;}));
+    assert(o.monitor.onChange(M::AcOutputEnabled,[&](Owner&){++enabledCalls;}));
+    assert(!o.monitor.onChange(M::Count,[](Owner&){}));
     o.publish(); // Invalid sample does not notify.
     assert(acCalls==0);
     o.data.valid=true;
@@ -56,9 +56,9 @@ int main() {
     o.publish();
     assert(acCalls==3 && voltCalls==4 && cellCalls==3 && energyCalls==3 && enabledCalls==3);
     int replacements=0;
-    o.monitor.onChange(M::AcOutput,[&](Owner* b){
+    o.monitor.onChange(M::AcOutput,[&](Owner& b){
         ++replacements;
-        b->monitor.onChange(M::AcOutput,nullptr); // self-removal
+        b.monitor.onChange(M::AcOutput,nullptr); // self-removal
     });
     o.publish();
     o.data.acOutputW=60;
@@ -69,7 +69,7 @@ int main() {
         int n=0;
         int* result;
         explicit Counter(int* r):result(r){}
-        void operator()(Owner*) { *result=++n; }
+        void operator()(Owner&) { *result=++n; }
     };
     int mutableCount=0;
     o.monitor.onChange(M::AcOutput,Counter(&mutableCount));
@@ -98,7 +98,7 @@ int main() {
     for(unsigned i=0;i<static_cast<unsigned>(M::Count);++i)
         assert(bluetti_detail::measurementValue(o.data,static_cast<M>(i)).known);
     int remainingCalls=0;
-    o.monitor.onChange(M::RemainingTime,[&](Owner*){++remainingCalls;});
+    o.monitor.onChange(M::RemainingTime,[&](Owner&){++remainingCalls;});
     o.publish();
     o.data.flow=BluettiElite300Telemetry::Flow::Discharging;
     o.publish(); // Same minutes, opposite meaning.

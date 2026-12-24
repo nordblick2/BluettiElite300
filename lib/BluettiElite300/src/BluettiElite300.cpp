@@ -224,7 +224,7 @@ bool BluettiElite300::pollNow() {
     if(!connected() && !establish()) return false;
     if(!poll()) return false;
     lastPoll_=millis(); firstPoll_=false; retrying_=false; error_=Error::None;
-    monitor_.notify(this,data_);
+    monitor_.notify(*this,data_);
     return true;
 }
 bool BluettiElite300::establish() {

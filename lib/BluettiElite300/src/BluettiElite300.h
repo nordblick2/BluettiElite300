@@ -13,7 +13,7 @@ class BluettiElite300 {
 public:
     using Telemetry = BluettiElite300Telemetry;
     using MeasurementType = BluettiMeasurementType;
-    using ChangeCallback = std::function<void(BluettiElite300*)>;
+    using ChangeCallback = std::function<void(BluettiElite300&)>;
     enum class Error {
         None, NotStarted, NoDevice, MultipleDevices, Connect, Gatt, Subscribe,
         HandshakeTimeout, HandshakeInvalid, Crypto, WrongModel, Disconnected,

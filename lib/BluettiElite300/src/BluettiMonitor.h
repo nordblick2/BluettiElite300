@@ -84,7 +84,7 @@ inline MonitoredValue measurementValue(const BluettiElite300Telemetry& d, Measur
 template<class Owner>
 class MeasurementMonitor {
 public:
-    using Callback = std::function<void(Owner*)>;
+    using Callback = std::function<void(Owner&)>;
 
     bool onChange(MeasurementType type, Callback cb) {
         const size_t i=static_cast<size_t>(type);
@@ -103,7 +103,7 @@ public:
         for(auto& slot:slots_) { slot.seen=false; slot.known=false; slot.value=0; }
     }
     bool dispatching() const { return dispatching_; }
-    void notify(Owner* owner,const BluettiElite300Telemetry& sample) {
+    void notify(Owner& owner,const BluettiElite300Telemetry& sample) {
         if(dispatching_ || !sample.valid) return;
         // Update baselines before calling user code (including self-removal).
         // Guard is also exception-safe on host builds that enable exceptions.

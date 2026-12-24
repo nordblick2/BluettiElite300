@@ -130,14 +130,14 @@ and polling are blocking. The poll interval starts after a completed poll.
 
 Register a callback with `onChange(MeasurementType, callback)` or use the
 corresponding convenience method, for example `onChangeAcOutput(callback)`.
-A callback has signature `void(BluettiElite300*)` and receives the reader
+A callback has signature `void(BluettiElite300&)` and receives a reference to the reader
 instance, so it can access the entire current snapshot through `data()`.
 Function pointers, lambdas (including captured state) and compatible
 `std::function` objects are supported.
 
 ```cpp
-void onAcOutputChanged(BluettiElite300* device) {
-    const auto d = device->data();
+void onAcOutputChanged(BluettiElite300& device) {
+    const auto d = device.data();
     printf("AC output: %u W (SOC %u %%)\n",
            unsigned(d.acOutputW), unsigned(d.soc));
 }
@@ -149,8 +149,8 @@ bluetti.onChangeAcOutput(onAcOutputChanged);
 bluetti.onChange(MeasurementType::AcOutput, onAcOutputChanged);
 
 bluetti.onChange(BluettiElite300::MeasurementType::Soc,
-    [](BluettiElite300* device) {
-        printf("SOC changed: %u %%\n", unsigned(device->data().soc));
+    [](BluettiElite300& device) {
+        printf("SOC changed: %u %%\n", unsigned(device.data().soc));
     });
 
 // Remove one registration, or all registrations.
