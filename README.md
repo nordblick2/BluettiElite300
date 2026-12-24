@@ -205,11 +205,41 @@ Zero words do not establish that a sensor exists or that no faults are present.
 A block that is rejected is skipped; a timeout may trigger one reconnect.
 Raw blocks are valid only in the snapshot in which they were sampled.
 
-A charging capture of 6000–6012 would help validate pack current.
-Temperature units require independent evidence (for example a known
-sensor reading or a documented encoding); the observed raw bytes 61 and
-60 are not sufficient. No writes, fault injection, or battery disassembly
-are required.
+## Open Points
+
+The following decoding and validation tasks remain open. A register response
+alone is not proof of its meaning, units or availability on every firmware.
+
+- [ ] **Battery temperature (6007, 6305):** confirm the encoding and units
+  against an independent temperature measurement or documented register map.
+  Current raw values are 61 and 60/61; do not assume Celsius or Fahrenheit.
+- [ ] **Pack current (6004):** capture the register during mains charging and
+  compare against the home-summary magnitude (101). Confirm scaling and
+  whether the pack register uses a sign or a separate direction field.
+- [ ] **Pack state of health (6006):** independently verify the probable
+  percentage field; the observed value of 100 is not conclusive.
+- [ ] **DC/PV input voltage/current (1213–1214):** compare against the display
+  or a known DC/solar input while charging; idle words alone are insufficient.
+- [ ] **Lifetime energy counters (150–157):** compare the increments against
+  measured charging/output energy; verify all four counter assignments,
+  scaling and word order.
+- [ ] **Remaining time (104–105):** both registers mirrored each other in
+  the observed charge and discharge captures. Check additional operating
+  states to determine whether they ever differ.
+- [ ] **Fault/status decoding (109, 3000–3009):** identify the actual error
+  and warning mapping from documentation or naturally occurring diagnostic
+  reports. All observed fault-history words were zero; this does not prove
+  that the device has no faults.
+- [ ] **Additional pack/sub-pack words:** identify the remaining unknown
+  fields in 6000–6012 and 6300–6315, including possible BMS limits and
+  sensor/status metadata.
+- [ ] **Firmware validation:** flash the new decoded battery/cell-group
+  output on the ESP32-H2 Super Mini and compare it with the original raw
+  register logs during idle, charging and discharging.
+
+No writes, fault injection, or battery disassembly are required. Individual
+parallel-cell voltages are not assumed to be available: three series cell-group
+voltages are already decoded.
 
 ## BLE handshake diagnostics
 
