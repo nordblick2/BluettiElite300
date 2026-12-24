@@ -46,6 +46,16 @@ int main() {
     uint16_t pack[13]={0,0,0,0x03e2,0x005b,0x005f,0x0064,0x003d,0x0022,2,0x006a,0x0274,0x24cc};
     d.decodePack(pack);
     assert(d.packVoltageCentivolts==994 && d.packSoc==95 && d.packSoh==100 && d.packTemperatureRaw==61);
+    assert(d.packCurrentDeciamps==91 && d.packFlow==T::Flow::Discharging);
+    // Exact pack capture while grid charging at 881 W.
+    uint16_t packCharge[13]={0,0,0,0x03f6,0x02de,0x0060,0x0064,0x003e,0x0022,1,0x006a,0x04e8,0x24cc};
+    d.decodePack(packCharge);
+    assert(d.packVoltageCentivolts==1014 && d.packCurrentDeciamps==734);
+    assert(d.packFlow==T::Flow::Charging && d.packSoc==96);
+    packCharge[9]=0; d.decodePack(packCharge);
+    assert(d.packFlow==T::Flow::Idle);
+    packCharge[9]=0xffff; packCharge[4]=0xffff; d.decodePack(packCharge);
+    assert(d.packFlow==T::Flow::Unknown && !d.hasReading(d.packCurrentDeciamps));
     uint16_t cells[16]={3,2,0x0cf5,0x0cf5,0x0cf5,0x3d3c};
     d.decodeSubPack(cells);
     assert(d.cellGroupsKnown() && d.cellGroupMillivolts[0]==3317 && d.cellGroupMillivolts[1]==3317 && d.cellGroupMillivolts[2]==3317);
@@ -55,7 +65,7 @@ int main() {
     cells[0]=0; d.decodeSubPack(cells);
     assert(!d.cellGroupsKnown() && !d.hasReading(d.cellTemperatureBytesRaw));
     pack[3]=0; d.decodePack(pack);
-    assert(!d.hasReading(d.packSoh));
+    assert(!d.hasReading(d.packSoh) && !d.hasReading(d.packCurrentDeciamps) && d.packFlow==T::Flow::Unknown);
     charge[0]=0xffff; d.decodeHome(charge);
     assert(!d.hasReading(d.batteryVoltageCentivolts) && !d.hasReading(d.batteryCurrentDeciamps));
     puts("Telemetry: optional values, time, flow, counter word order, grid status, battery and cell capture replay: OK");

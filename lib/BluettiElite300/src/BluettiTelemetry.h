@@ -37,6 +37,8 @@ struct BluettiElite300Telemetry {
     uint16_t batteryVoltageCentivolts = NoReading; // Register 100.
     uint16_t batteryCurrentDeciamps = NoReading; // Register 101, magnitude in both directions.
     uint16_t packVoltageCentivolts = NoReading; // Register 6003.
+    uint16_t packCurrentDeciamps = NoReading; // Register 6004, magnitude.
+    Flow packFlow = Flow::Unknown; // Register 6009, 0 idle / 1 charge / 2 discharge.
     uint16_t packSoc = NoReading; // Register 6005, matches system SOC.
     uint16_t packSoh = NoReading; // Register 6006, probable percentage (not independently validated).
     uint16_t packTemperatureRaw = NoReading; // Register 6007, encoding unknown.
@@ -90,13 +92,17 @@ struct BluettiElite300Telemetry {
         decodeTime(times);
     }
     void decodePack(const uint16_t (&words)[13]) {
-        packVoltageCentivolts=packSoc=packSoh=packTemperatureRaw=NoReading;
+        packVoltageCentivolts=packCurrentDeciamps=packSoc=packSoh=packTemperatureRaw=NoReading;
+        packFlow=Flow::Unknown;
         if (words[3]<500 || words[3]>1500) return;
         packVoltageCentivolts=words[3];
         if (words[5]<=100) packSoc=words[5];
         if (words[6]<=100) packSoh=words[6];
         packTemperatureRaw=words[7];
-        // Register 6004 remains raw until its charging behavior is captured.
+        // The hardware captures show positive current in both directions.
+        // 6009 independently reports the same flow enum as the home block.
+        if (words[4]<=10000) packCurrentDeciamps=words[4];
+        if (words[9]<=2) packFlow=static_cast<Flow>(words[9]);
     }
     void decodeSubPack(const uint16_t (&words)[16]) {
         for(size_t i=0;i<3;++i) cellGroupMillivolts[i]=NoReading;

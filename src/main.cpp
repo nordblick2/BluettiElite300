@@ -28,6 +28,11 @@ static void printHundredths(const char* label, uint16_t value, const char* unit)
     else
         printf("%s: n/a\n", label);
 }
+static const char* flowText(BluettiElite300::Telemetry::Flow flow) {
+    using Flow = BluettiElite300::Telemetry::Flow;
+    return flow==Flow::Charging?"charging":flow==Flow::Discharging?"discharging":
+           flow==Flow::Idle?"idle":"unknown";
+}
 static void printMinutes(const char* label, uint16_t value) {
     if (BluettiElite300::Telemetry::hasReading(value))
         printf("%s: %u min (%u h %02u min)\n", label, unsigned(value),
@@ -76,8 +81,7 @@ void loop() {
         printf("DC output:    %u W (%s)\n", unsigned(d.dcOutputW), d.dcOn?"ON":"OFF");
         printf("Power balance: %+ld W\n", long(d.netPowerW()));
         using Flow = BluettiElite300::Telemetry::Flow;
-        printf("Power flow: %s\n", d.flow==Flow::Charging?"charging":
-               d.flow==Flow::Discharging?"discharging":d.flow==Flow::Idle?"idle":"unknown");
+        printf("Power flow: %s\n", flowText(d.flow));
         if(d.flow==Flow::Charging) printMinutes("Time to full",d.remainingMinutes());
         else if(d.flow==Flow::Discharging) printMinutes("Time to empty",d.remainingMinutes());
         else printf("Remaining time: n/a (idle or unknown)\n");
@@ -94,6 +98,8 @@ void loop() {
             printf("Estimated battery power: %+.1f W\n", batteryPowerMw/1000.0);
         else printf("Estimated battery power: n/a\n");
         printHundredths("Pack voltage",d.packVoltageCentivolts,"V");
+        printTenths("Pack current (magnitude)",d.packCurrentDeciamps,"A");
+        printf("Pack flow: %s\n",flowText(d.packFlow));
         if(d.hasReading(d.packSoc)) printf("Pack SOC: %u %%\n",unsigned(d.packSoc));
         if(d.hasReading(d.packSoh)) printf("Pack SOH (provisional): %u %%\n",unsigned(d.packSoh));
         if(d.cellGroupsKnown())

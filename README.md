@@ -65,6 +65,8 @@ Battery voltage: 9.95 V
 Battery current (magnitude): 13.0 A
 Estimated battery power: -129.4 W
 Pack voltage: 9.95 V
+Pack current (magnitude): 13.0 A
+Pack flow: discharging
 Pack SOC: 86 %
 Pack SOH (provisional): 100 %
 Cell groups: 3317 / 3317 / 3316 mV
@@ -148,6 +150,8 @@ reading. Other optional and core reads remain enabled.
 | 1500 | AC output frequency | 0.1 Hz; verified at 49.9 Hz on EL300 |
 | 100, 101 | Battery voltage and current magnitude | 0.01 V, 0.1 A; correlated with EL300 load and grid-charging captures |
 | 6003, 6005 | Pack voltage and SOC | 0.01 V, %; correlated with system readings |
+| 6004 | Pack current magnitude | 0.1 A; matched home register 101 in load and charging tests, with minor sequential-read drift |
+| 6009 | Pack flow | 0 idle, 1 charging, 2 discharging; matched home register 103 |
 | 6006 | Pack SOH | Probable %, not independently verified |
 | 6302–6304 | Three cell-group voltages | mV; sum agrees with pack voltage under load and charge |
 | 6007, 6305 | Candidate temperature word / bytes | Unconverted raw values; encoding unknown |
@@ -177,13 +181,21 @@ physical parallel cell telemetry. Pack SOC matched the 95% display.
 Pack SOH is still provisional; a reading of 100 alone does not establish
 the field's meaning independently.
 
+The second hardware test confirmed that 6004 reports positive current
+magnitude in both directions, and 6009 tracks the flow enum. At 96% SOC
+while charging, the pack measured 10.14–10.16 V and 73.2–73.7 A in the
+home summary, with an estimated 744–748 W battery power. Pack current
+matched within 0.2 A, consistent with sequential reads. The three groups
+were 3380–3387 mV, with cell-group spread at most 2 mV. Both decoded
+pack and home current remain separate fields; no signed current is assumed.
+
 The home, pack and sub-pack blocks are now requested on every poll,
 with the same optional-block error handling. Raw home/pack/sub-pack
 words are available in the snapshot even if raw diagnostics are disabled.
 
 ### Remaining experimental diagnostics
 
-The temperature encoding, pack-current register 6004, DC/PV input
+The temperature encoding, DC/PV input
 voltage/current and fault-code mapping remain unverified. Registers 152
 and 156 are **not** treated as temperature. No temperature unit is
 assigned to 6007 or the two bytes of 6305.
@@ -196,7 +208,7 @@ The class itself leaves these extra diagnostic reads disabled unless
 | Raw block | Purpose |
 |---|---|
 | 100–109 | Home battery summary, time/status, and unknown words |
-| 6000–6012 | Pack summary; register 6004 current and 6007 temperature candidate remain raw |
+| 6000–6012 | Pack summary; 6007 temperature candidate and unknown limits/status words remain raw |
 | 6300–6315 | Cell-group voltages and possible temperature bytes |
 | 1213–1214 | Candidate DC/PV input voltage/current |
 | 3000–3009 | Candidate fault-history area; all zero in the captures so far |
@@ -214,11 +226,9 @@ alone is not proof of its meaning, units or availability on every firmware.
   against an independent temperature measurement or documented register map.
   The pack word rose from 61 to 62 while the two candidate sensor bytes
   rose from 61/60 to 62/61; do not assume Celsius, Fahrenheit or an offset.
-- [ ] **Pack current (6004):** capture the register during mains charging and
-  compare against the home-summary magnitude (101). Confirm scaling and
-  whether the pack register uses a sign or a separate direction field.
-  Under a 59 W AC load, 6004 matched 101 exactly at 98, 95 and 96
-  (9.8, 9.5 and 9.6 A); 6009 matched the discharge state (2).
+- [x] **Pack current and direction (6004, 6009):** 6004 reports a positive
+  magnitude in 0.1 A, matching register 101 during discharge and charge
+  within 0.2 A. 6009 matched 103: 0 idle, 1 charging, 2 discharging.
 - [ ] **Pack state of health (6006):** independently verify the probable
   percentage field; the observed value of 100 is not conclusive.
 - [ ] **DC/PV input voltage/current (1213–1214):** compare against the display
@@ -236,13 +246,18 @@ alone is not proof of its meaning, units or availability on every firmware.
   that the device has no faults.
 - [ ] **Additional pack/sub-pack words:** identify the remaining unknown
   fields in 6000–6012 and 6300–6315, including possible BMS limits and
-  sensor/status metadata.
+  sensor/status metadata. 6011 changed from 628 to 1256 on transition
+  to charging (possible BMS current limit); 6010 and 6012 remained
+  at 106 and 9420. Their meaning and scaling are unconfirmed.
 - [x] **Firmware validation (discharge):** the updated decoded battery and
   cell-group output ran on the ESP32-H2 Super Mini under a 59 W load.
   Reported pack voltage was 10.00 V; the cell groups totaled 10.007 V
   and differed by at most 1 mV in the supplied captures.
-- [ ] **Firmware validation (idle and charging):** repeat the decoded
-  battery/cell-group output check in these two operating states.
+- [x] **Firmware validation (charging):** the decoded battery/cell-group
+  output ran successfully at 879–881 W AC input, with 61 W AC output
+  and 96% SOC. The cell-group sum matched the pack voltage.
+- [ ] **Firmware validation (idle and new pack fields):** repeat the decoded
+  output check in idle; confirm the newly added pack current/flow output.
 
 No writes, fault injection, or battery disassembly are required. Individual
 parallel-cell voltages are not assumed to be available: three series cell-group
@@ -284,7 +299,8 @@ The encrypted handshake, base readings, extended AC/flow readings and raw
 battery/cell-group blocks were hardware-validated by the project owner on an
 ESP32-H2 Super Mini. The decoded battery and cell-group output was also
 hardware-validated under a 59 W AC load (10.00 V, 9.5–9.8 A, cell groups
-3335–3336 mV); the new output still needs idle and charging tests.
+3335–3336 mV) and during mains charging (10.14–10.16 V, 73.2–73.7 A).
+The new pack current/flow output and the idle case still need device tests.
 The host telemetry test replays the owner's load and
 grid-charging register captures. PlatformIO and an Arduino
 toolchain were not available in the development environment, so this revision
