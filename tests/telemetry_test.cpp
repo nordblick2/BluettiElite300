@@ -29,5 +29,34 @@ int main() {
     assert(d.gridStatusKnown() && !d.gridConnected());
     energy[11]=4; energy[0]=energy[1]=0xffff; d.decodeEnergyAndStatus(energy);
     assert(!d.gridStatusKnown() && !d.energyValid);
-    puts("Telemetry: optional values, time, flow, counter word order, grid status: OK");
+    // Captured on the user's EL300 under approximately 47 W AC load.
+    uint16_t load[10]={0x03e3,0x0050,0x005f,2,0x07db,0x07db,0,1,1,0};
+    d.decodeHome(load);
+    assert(d.batteryVoltageCentivolts==995 && d.batteryCurrentDeciamps==80);
+    int32_t mw=0;
+    assert(d.batteryPowerMilliW(mw) && mw==-79600);
+    // Captured while charging from grid at 882 W with 60 W AC output.
+    uint16_t charge[10]={0x03ec,0x02e9,0x005f,1,12,12,0,1,1,0};
+    d.decodeHome(charge);
+    assert(d.batteryVoltageCentivolts==1004 && d.batteryCurrentDeciamps==745);
+    assert(d.batteryPowerMilliW(mw) && mw==747980);
+    assert(d.remainingMinutes()==12);
+    charge[3]=0; d.decodeHome(charge);
+    assert(!d.batteryPowerMilliW(mw));
+    uint16_t pack[13]={0,0,0,0x03e2,0x005b,0x005f,0x0064,0x003d,0x0022,2,0x006a,0x0274,0x24cc};
+    d.decodePack(pack);
+    assert(d.packVoltageCentivolts==994 && d.packSoc==95 && d.packSoh==100 && d.packTemperatureRaw==61);
+    uint16_t cells[16]={3,2,0x0cf5,0x0cf5,0x0cf5,0x3d3c};
+    d.decodeSubPack(cells);
+    assert(d.cellGroupsKnown() && d.cellGroupMillivolts[0]==3317 && d.cellGroupMillivolts[1]==3317 && d.cellGroupMillivolts[2]==3317);
+    cells[2]=0x0d12; cells[3]=0x0d11; cells[4]=0x0d12;
+    d.decodeSubPack(cells);
+    assert(d.cellGroupsKnown() && d.cellGroupMillivolts[0]==3346 && d.cellGroupMillivolts[1]==3345 && d.cellTemperatureBytesRaw==0x3d3c);
+    cells[0]=0; d.decodeSubPack(cells);
+    assert(!d.cellGroupsKnown() && !d.hasReading(d.cellTemperatureBytesRaw));
+    pack[3]=0; d.decodePack(pack);
+    assert(!d.hasReading(d.packSoh));
+    charge[0]=0xffff; d.decodeHome(charge);
+    assert(!d.hasReading(d.batteryVoltageCentivolts) && !d.hasReading(d.batteryCurrentDeciamps));
+    puts("Telemetry: optional values, time, flow, counter word order, grid status, battery and cell capture replay: OK");
 }

@@ -30,8 +30,18 @@ struct BluettiElite300Telemetry {
     uint16_t acInputDeciamps = NoReading;
     uint16_t acOutputDecivolts = NoReading;
     uint16_t acOutputDeciamps = NoReading;
-    uint16_t acOutputDecihertz = NoReading; // V2 map; verify on this unit.
+    uint16_t acOutputDecihertz = NoReading; // Verified in EL300 load/grid logs.
     uint16_t acStatus = NoReading; // Register 161, bit 1 = grid, bit 0 = AC output active.
+
+    // Battery summary: correlated with idle, AC load and grid-charging captures.
+    uint16_t batteryVoltageCentivolts = NoReading; // Register 100.
+    uint16_t batteryCurrentDeciamps = NoReading; // Register 101, magnitude in both directions.
+    uint16_t packVoltageCentivolts = NoReading; // Register 6003.
+    uint16_t packSoc = NoReading; // Register 6005, matches system SOC.
+    uint16_t packSoh = NoReading; // Register 6006, probable percentage (not independently validated).
+    uint16_t packTemperatureRaw = NoReading; // Register 6007, encoding unknown.
+    uint16_t cellGroupMillivolts[3]{NoReading,NoReading,NoReading}; // Registers 6302–6304.
+    uint16_t cellTemperatureBytesRaw = NoReading; // Register 6305, possible sensor bytes.
 
     // V2 energy-counter mappings are provisional for EL300.
     // Two 16-bit words, low word first, units of 0.1 kWh.
@@ -41,8 +51,8 @@ struct BluettiElite300Telemetry {
     uint32_t dcChargeEnergyTenthsKWh = 0;
     uint32_t acChargeEnergyTenthsKWh = 0;
 
-    // Optional raw diagnostics, sampled one block per poll in rotation.
-    // These are NOT confirmed battery/cell/temperature/fault measurements.
+    // Home, pack and sub-pack are sampled each poll; DC input/fault diagnostics
+    // rotate only when explicitly enabled. Undecoded words remain raw.
     RawBlock<10> homeRaw;       // 100–109
     RawBlock<13> packRaw;       // 6000–6012
     RawBlock<2> dcInputRaw;     // 1213–1214
@@ -66,6 +76,51 @@ struct BluettiElite300Telemetry {
         flow = words[0] <= 2 ? static_cast<Flow>(words[0]) : Flow::Unknown;
         timeToFullMin = words[1];
         timeToEmptyMin = words[2];
+    }
+    void decodeHome(const uint16_t (&words)[10]) {
+        // This 9.6 V nominal pack reads around 10 V. Reject zero or implausible
+        // placeholders before presenting a battery voltage/current.
+        batteryVoltageCentivolts=NoReading;
+        batteryCurrentDeciamps=NoReading;
+        if (words[0]>=500 && words[0]<=1500) {
+            batteryVoltageCentivolts=words[0];
+            if (words[1]<=10000) batteryCurrentDeciamps=words[1];
+        }
+        const uint16_t times[3]={words[3],words[4],words[5]};
+        decodeTime(times);
+    }
+    void decodePack(const uint16_t (&words)[13]) {
+        packVoltageCentivolts=packSoc=packSoh=packTemperatureRaw=NoReading;
+        if (words[3]<500 || words[3]>1500) return;
+        packVoltageCentivolts=words[3];
+        if (words[5]<=100) packSoc=words[5];
+        if (words[6]<=100) packSoh=words[6];
+        packTemperatureRaw=words[7];
+        // Register 6004 remains raw until its charging behavior is captured.
+    }
+    void decodeSubPack(const uint16_t (&words)[16]) {
+        for(size_t i=0;i<3;++i) cellGroupMillivolts[i]=NoReading;
+        cellTemperatureBytesRaw=NoReading;
+        if (words[0]!=3) return;
+        for (size_t i=0;i<3;++i)
+            if (words[2+i]<1000 || words[2+i]>5000) return;
+        for (size_t i=0;i<3;++i) cellGroupMillivolts[i]=words[2+i];
+        cellTemperatureBytesRaw=words[5];
+    }
+    bool cellGroupsKnown() const {
+        return hasReading(cellGroupMillivolts[0]) &&
+            hasReading(cellGroupMillivolts[1]) && hasReading(cellGroupMillivolts[2]);
+    }
+    // Estimated battery power from measured voltage and current magnitude.
+    // Positive = charging, negative = discharging; idle direction is ambiguous.
+    bool batteryPowerMilliW(int32_t& out) const {
+        if (!hasReading(batteryVoltageCentivolts) || !hasReading(batteryCurrentDeciamps) ||
+            flow==Flow::Unknown || flow==Flow::Idle) return false;
+        const int64_t product=int64_t(batteryVoltageCentivolts)*batteryCurrentDeciamps;
+        if(product>INT32_MAX) return false;
+        const int32_t magnitude=int32_t(product);
+        out=flow==Flow::Charging ? magnitude : -magnitude;
+        return true;
     }
     static uint32_t lowWordFirst(uint16_t low, uint16_t high) {
         return uint32_t(low) | (uint32_t(high) << 16);

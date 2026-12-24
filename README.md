@@ -60,7 +60,16 @@ AC input voltage: 0.0 V
 AC input current: 0.0 A
 AC output voltage: 230.8 V
 AC output current: 0.4 A
-AC output frequency (V2): 50.0 Hz
+AC output frequency: 50.0 Hz
+Battery voltage: 9.95 V
+Battery current (magnitude): 13.0 A
+Estimated battery power: -129.4 W
+Pack voltage: 9.95 V
+Pack SOC: 86 %
+Pack SOH (provisional): 100 %
+Cell groups: 3317 / 3317 / 3316 mV
+Pack temperature candidate (raw): 61
+Cell temperature candidates (raw): 61 / 60
 ```
 
 DC/PV input includes other DC sources. Power balance is input minus output,
@@ -78,7 +87,7 @@ BluettiElite300 bluetti;
 void setup() {
     Serial.begin(115200);
     bluetti.setDebug(true);
-    // Optional: opt in to experimental raw-register polling.
+    // Optional: opt in to additional DC input and fault raw-register polling.
     bluetti.setRawDiagnostics(true);
     bluetti.begin("", 3000);
 }
@@ -136,44 +145,71 @@ reading. Other optional and core reads remain enabled.
 | 161 | AC status | Bit 0 AC output active; bit 1 grid input present; EL300 community tests |
 | 1314, 1315 | AC input voltage, current | 0.1 V, 0.1 A |
 | 1431, 1432 | AC output voltage, current | 0.1 V, 0.1 A |
-| 1500 | AC output frequency | 0.1 Hz; V2 mapping, pending local validation |
+| 1500 | AC output frequency | 0.1 Hz; verified at 49.9 Hz on EL300 |
+| 100, 101 | Battery voltage and current magnitude | 0.01 V, 0.1 A; correlated with EL300 load and grid-charging captures |
+| 6003, 6005 | Pack voltage and SOC | 0.01 V, %; correlated with system readings |
+| 6006 | Pack SOH | Probable %, not independently verified |
+| 6302–6304 | Three cell-group voltages | mV; sum agrees with pack voltage under load and charge |
+| 6007, 6305 | Candidate temperature word / bytes | Unconverted raw values; encoding unknown |
 | 150–157 | Lifetime energy counters | Low word first, 0.1 kWh; provisional V2 map |
 
-The power and voltage/current assignments are described in the linked
-Elite 300 community documentation. The extended fields have not yet been
-validated on this project's physical unit.
+Power and AC voltage/current assignments agree with the community
+reference and the owner's grid-charge/AC-load captures. The 104/105 time
+registers mirrored each other in both observed directions; the flow enum
+selects the label. Sequential Modbus reads are not atomic, so readings can
+briefly disagree when connecting or disconnecting mains.
 
-### Experimental battery, solar and fault diagnostics
+### Battery and cell-group readings
 
-The device's battery pack voltage/current, temperature units, individual cell
-voltages and fault-code mapping are not reliably established for the EL300.
-Registers 152 and 156 are **not** treated as temperature.
+The owner's EL300 reported 9.95 V / 8.0 A in the home summary under a
+roughly 47 W AC load and 10.04 V / 74.5 A while charging at 882 W
+AC input, with about 60 W of AC output. Register 101 is a positive
+current magnitude in both captures. Register 103 supplies direction.
+The `batteryPowerMilliW(out)` helper estimates signed battery power from
+these readings (positive charging, negative discharging), returning false
+for idle or unknown direction. It is not a directly reported power register.
 
-The test application enables `RAW_DIAGNOSTICS` by default; the reusable class
-leaves it disabled unless the application calls `setRawDiagnostics(true)`.
-One candidate block is sampled per successful poll in rotation and printed as
-address = hexadecimal word, with no guessed meaning or scale:
+Three cell-group voltages are read from 6302–6304 only when 6300 reports
+three groups and all three words are plausible millivolt values. They
+totaled 9.951 V under load (3317 mV each), and 10.037 V while charging
+(3346 / 3345 / 3346 mV). This is group-level telemetry, not individual
+physical parallel cell telemetry. Pack SOC matched the 95% display.
+Pack SOH is still provisional; a reading of 100 alone does not establish
+the field's meaning independently.
 
-| Raw block | Purpose / hypothesis (unverified) |
+The home, pack and sub-pack blocks are now requested on every poll,
+with the same optional-block error handling. Raw home/pack/sub-pack
+words are available in the snapshot even if raw diagnostics are disabled.
+
+### Remaining experimental diagnostics
+
+The temperature encoding, pack-current register 6004, DC/PV input
+voltage/current and fault-code mapping remain unverified. Registers 152
+and 156 are **not** treated as temperature. No temperature unit is
+assigned to 6007 or the two bytes of 6305.
+
+The test application enables `RAW_DIAGNOSTICS` by default, printing
+the core raw blocks plus one extra block per poll in rotation.
+The class itself leaves these extra diagnostic reads disabled unless
+`setRawDiagnostics(true)` is called.
+
+| Raw block | Purpose |
 |---|---|
-| 100–109 | V2 home summary, including possible total battery readings and CAN fault word |
-| 6000–6012 | V2 pack summary; candidate pack voltage/current, health and temperature |
+| 100–109 | Home battery summary, time/status, and unknown words |
+| 6000–6012 | Pack summary; register 6004 current and 6007 temperature candidate remain raw |
+| 6300–6315 | Cell-group voltages and possible temperature bytes |
 | 1213–1214 | Candidate DC/PV input voltage/current |
-| 3000–3009 | Candidate fault-history area; may contain zeros or unrelated data |
-| 6300–6315 | Candidate sub-pack area; cell layout not established |
+| 3000–3009 | Candidate fault-history area; all zero in the captures so far |
 
-For pack discovery, the V2 map suggests 6003 (voltage), 6004 (current),
-6006 (SOH byte), and 6007 (temperature word, unit unclear). These are kept
-raw because availability and decoding are unverified on this model.
 Zero words do not establish that a sensor exists or that no faults are present.
 A block that is rejected is skipped; a timeout may trigger one reconnect.
 Raw blocks are valid only in the snapshot in which they were sampled.
 
-To help identify additional registers, capture at least six consecutive
-snapshots at idle, under a known AC load, and during mains charging. If
-available, capture another set with solar/DC charging. Compare the readings
-with the Elite 300 display and app. Keep the BLE app disconnected during logging.
-No writes, fault injection, or battery disassembly are required.
+A charging capture of 6000–6012 would help validate pack current.
+Temperature units require independent evidence (for example a known
+sensor reading or a documented encoding); the observed raw bytes 61 and
+60 are not sufficient. No writes, fault injection, or battery disassembly
+are required.
 
 ## BLE handshake diagnostics
 
@@ -207,9 +243,11 @@ on an ESP32-H2 Super Mini using this configuration.
 
 ## Tests and limitations
 
-The original encrypted handshake and base readings were hardware-validated
-by the project owner on an ESP32-H2 Super Mini. The new extended readings
-and raw diagnostics still need a device test. PlatformIO and an Arduino
+The encrypted handshake, base readings, extended AC/flow readings and raw
+battery/cell-group blocks were hardware-validated by the project owner on an
+ESP32-H2 Super Mini. The new decoded battery and cell-group output still
+needs a device test. The host telemetry test replays the owner's load and
+grid-charging register captures. PlatformIO and an Arduino
 toolchain were not available in the development environment, so this revision
 has not been compiled for the ESP32 here. Hardware-independent tests:
 

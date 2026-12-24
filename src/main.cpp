@@ -22,6 +22,12 @@ static void printTenths(const char* label, uint16_t value, const char* unit) {
     else
         printf("%s: n/a\n", label);
 }
+static void printHundredths(const char* label, uint16_t value, const char* unit) {
+    if (BluettiElite300::Telemetry::hasReading(value))
+        printf("%s: %u.%02u %s\n", label, unsigned(value/100), unsigned(value%100), unit);
+    else
+        printf("%s: n/a\n", label);
+}
 static void printMinutes(const char* label, uint16_t value) {
     if (BluettiElite300::Telemetry::hasReading(value))
         printf("%s: %u min (%u h %02u min)\n", label, unsigned(value),
@@ -80,18 +86,39 @@ void loop() {
         printTenths("AC input current",d.acInputDeciamps,"A");
         printTenths("AC output voltage",d.acOutputDecivolts,"V");
         printTenths("AC output current",d.acOutputDeciamps,"A");
-        printTenths("AC output frequency (V2)",d.acOutputDecihertz,"Hz");
+        printTenths("AC output frequency",d.acOutputDecihertz,"Hz");
+        printHundredths("Battery voltage",d.batteryVoltageCentivolts,"V");
+        printTenths("Battery current (magnitude)",d.batteryCurrentDeciamps,"A");
+        int32_t batteryPowerMw;
+        if(d.batteryPowerMilliW(batteryPowerMw))
+            printf("Estimated battery power: %+.1f W\n", batteryPowerMw/1000.0);
+        else printf("Estimated battery power: n/a\n");
+        printHundredths("Pack voltage",d.packVoltageCentivolts,"V");
+        if(d.hasReading(d.packSoc)) printf("Pack SOC: %u %%\n",unsigned(d.packSoc));
+        if(d.hasReading(d.packSoh)) printf("Pack SOH (provisional): %u %%\n",unsigned(d.packSoh));
+        if(d.cellGroupsKnown())
+            printf("Cell groups: %u / %u / %u mV\n",
+                   unsigned(d.cellGroupMillivolts[0]),unsigned(d.cellGroupMillivolts[1]),
+                   unsigned(d.cellGroupMillivolts[2]));
+        else printf("Cell groups: n/a\n");
+        if(d.hasReading(d.packTemperatureRaw))
+            printf("Pack temperature candidate (raw): %u\n",unsigned(d.packTemperatureRaw));
+        if(d.hasReading(d.cellTemperatureBytesRaw))
+            printf("Cell temperature candidates (raw): %u / %u\n",
+                   unsigned(d.cellTemperatureBytesRaw>>8),unsigned(d.cellTemperatureBytesRaw&0xff));
         if(d.energyValid) {
             printEnergy("Lifetime DC output",d.dcOutputEnergyTenthsKWh);
             printEnergy("Lifetime AC output",d.acOutputEnergyTenthsKWh);
             printEnergy("Lifetime DC charging",d.dcChargeEnergyTenthsKWh);
             printEnergy("Lifetime AC charging",d.acChargeEnergyTenthsKWh);
         }
-        printRaw(100,d.homeRaw);
-        printRaw(6000,d.packRaw);
-        printRaw(1213,d.dcInputRaw);
-        printRaw(3000,d.faultRaw);
-        printRaw(6300,d.subPackRaw);
+        if(RAW_DIAGNOSTICS) {
+            printRaw(100,d.homeRaw);
+            printRaw(6000,d.packRaw);
+            printRaw(6300,d.subPackRaw);
+            printRaw(1213,d.dcInputRaw);
+            printRaw(3000,d.faultRaw);
+        }
         fflush(stdout);
     }
 

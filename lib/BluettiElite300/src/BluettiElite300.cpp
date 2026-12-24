@@ -538,7 +538,9 @@ bool BluettiElite300::poll() {
     next.acOn=switches[0]!=0; next.dcOn=switches[1]!=0;
     // Keep the original three required reads unchanged. Extra blocks are independent.
     uint16_t times[3], energy[12], acIn[2], acOut[2], frequency;
-    if(readOptional(0,103,3,times)) next.decodeTime(times);
+    next.homeRaw.valid=readOptional(5,100,10,next.homeRaw.words);
+    if(next.homeRaw.valid) next.decodeHome(next.homeRaw.words);
+    else if(connected() && readOptional(0,103,3,times)) next.decodeTime(times);
     if(!connected()) return false;
     if(readOptional(1,150,12,energy)) next.decodeEnergyAndStatus(energy);
     if(!connected()) return false;
@@ -553,16 +555,22 @@ bool BluettiElite300::poll() {
     if(readOptional(4,1500,1,&frequency)) next.acOutputDecihertz=frequency;
     if(!connected()) return false;
 
-    // Probe only one experimental block per poll, and publish raw words only.
+    // The pack and sub-pack blocks were successfully read on the EL300 in
+    // idle/load and grid-charging captures. Keep the existing raw words too.
+    next.packRaw.valid=readOptional(6,6000,13,next.packRaw.words);
+    if(next.packRaw.valid) next.decodePack(next.packRaw.words);
+    if(!connected()) return false;
+    next.subPackRaw.valid=readOptional(9,6300,16,next.subPackRaw.words);
+    if(next.subPackRaw.valid) next.decodeSubPack(next.subPackRaw.words);
+    if(!connected()) return false;
+
+    // Rotate the remaining experimental blocks. Do not assign guessed units.
     if(rawDiagnostics_) {
         switch(diagnosticIndex_) {
-        case 0: next.homeRaw.valid=readOptional(5,100,10,next.homeRaw.words);break;
-        case 1: next.packRaw.valid=readOptional(6,6000,13,next.packRaw.words);break;
-        case 2: next.dcInputRaw.valid=readOptional(7,1213,2,next.dcInputRaw.words);break;
-        case 3: next.faultRaw.valid=readOptional(8,3000,10,next.faultRaw.words);break;
-        case 4: next.subPackRaw.valid=readOptional(9,6300,16,next.subPackRaw.words);break;
+        case 0: next.dcInputRaw.valid=readOptional(7,1213,2,next.dcInputRaw.words);break;
+        case 1: next.faultRaw.valid=readOptional(8,3000,10,next.faultRaw.words);break;
         }
-        diagnosticIndex_=uint8_t((diagnosticIndex_+1)%5);
+        diagnosticIndex_=uint8_t((diagnosticIndex_+1)%2);
         if(!connected()) return false;
     }
     next.updatedMs=millis();next.valid=true;data_=next;
