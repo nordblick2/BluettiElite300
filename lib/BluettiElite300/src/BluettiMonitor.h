@@ -12,6 +12,7 @@ enum class BluettiMeasurementType : uint8_t {
     BatteryVoltage, BatteryCurrent, BatteryPower, PackVoltage, PackCurrent, PackFlow,
     PackSoc, PackSoh, PackTemperatureRaw, CellGroups, CellTemperatureRaw,
     DcOutputEnergy, AcOutputEnergy, DcChargeEnergy, AcChargeEnergy,
+    PackTemperature, SensorTemperatures,
     Count
 };
 using MeasurementType = BluettiMeasurementType;
@@ -74,6 +75,15 @@ inline MonitoredValue measurementValue(const BluettiElite300Telemetry& d, Measur
     case M::AcOutputEnergy: return {d.energyValid,d.acOutputEnergyTenthsKWh};
     case M::DcChargeEnergy: return {d.energyValid,d.dcChargeEnergyTenthsKWh};
     case M::AcChargeEnergy: return {d.energyValid,d.acChargeEnergyTenthsKWh};
+    case M::PackTemperature:
+        return {BluettiElite300Telemetry::hasTemperature(d.packTemperatureC),d.packTemperatureC};
+    case M::SensorTemperatures: {
+        const bool a=BluettiElite300Telemetry::hasTemperature(d.sensorTemperatureC[0]);
+        const bool b=BluettiElite300Telemetry::hasTemperature(d.sensorTemperatureC[1]);
+        // Signed values (including the unavailable sentinel) are packed losslessly.
+        return {a || b, (int64_t(uint16_t(d.sensorTemperatureC[0]))<<16) |
+            uint16_t(d.sensorTemperatureC[1])};
+    }
     case M::Count: break;
     }
     return {false,0};

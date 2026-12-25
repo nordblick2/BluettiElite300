@@ -5,6 +5,7 @@
 // Hardware-independent telemetry snapshot. Optional words use NoReading, never zero.
 struct BluettiElite300Telemetry {
     enum : uint16_t { NoReading = 0xffff };
+    enum : int16_t { NoTemperature = INT16_MIN };
     enum class Flow : uint8_t { Idle, Charging, Discharging, Unknown };
     template<size_t N> struct RawBlock {
         bool valid = false;
@@ -41,7 +42,9 @@ struct BluettiElite300Telemetry {
     Flow packFlow = Flow::Unknown; // Register 6009, 0 idle / 1 charge / 2 discharge.
     uint16_t packSoc = NoReading; // Register 6005, matches system SOC.
     uint16_t packSoh = NoReading; // Register 6006, probable percentage (not independently validated).
-    uint16_t packTemperatureRaw = NoReading; // Register 6007, encoding unknown.
+    uint16_t packTemperatureRaw = NoReading; // Register 6007.
+    int16_t packTemperatureC = NoTemperature; // Provisional V2 encoding: raw - 40.
+    int16_t sensorTemperatureC[2]{NoTemperature,NoTemperature}; // Register 6305, high/low bytes.
     uint16_t cellGroupMillivolts[3]{NoReading,NoReading,NoReading}; // Registers 6302–6304.
     uint16_t cellTemperatureBytesRaw = NoReading; // Register 6305, possible sensor bytes.
 
@@ -72,6 +75,12 @@ struct BluettiElite300Telemetry {
         return NoReading;
     }
     static bool hasReading(uint16_t word) { return word != NoReading; }
+    static bool hasTemperature(int16_t value) { return value != NoTemperature; }
+    // Community V2 encoding; not independently calibrated on EL300.
+    // Accept only the plausible sensor range -40..125 C, not sentinel words.
+    static int16_t decodeTemperatureC(uint16_t raw) {
+        return raw<=165 ? int16_t(int32_t(raw)-40) : int16_t(NoTemperature);
+    }
 
     // Decode using only the documented register layout, not guessed units.
     void decodeTime(const uint16_t (&words)[3]) {
@@ -94,11 +103,13 @@ struct BluettiElite300Telemetry {
     void decodePack(const uint16_t (&words)[13]) {
         packVoltageCentivolts=packCurrentDeciamps=packSoc=packSoh=packTemperatureRaw=NoReading;
         packFlow=Flow::Unknown;
+        packTemperatureC=NoTemperature;
         if (words[3]<500 || words[3]>1500) return;
         packVoltageCentivolts=words[3];
         if (words[5]<=100) packSoc=words[5];
         if (words[6]<=100) packSoh=words[6];
         packTemperatureRaw=words[7];
+        packTemperatureC=decodeTemperatureC(packTemperatureRaw);
         // The hardware captures show positive current in both directions.
         // 6009 independently reports the same flow enum as the home block.
         if (words[4]<=10000) packCurrentDeciamps=words[4];
@@ -107,11 +118,17 @@ struct BluettiElite300Telemetry {
     void decodeSubPack(const uint16_t (&words)[16]) {
         for(size_t i=0;i<3;++i) cellGroupMillivolts[i]=NoReading;
         cellTemperatureBytesRaw=NoReading;
+        sensorTemperatureC[0]=sensorTemperatureC[1]=NoTemperature;
         if (words[0]!=3) return;
         for (size_t i=0;i<3;++i)
             if (words[2+i]<1000 || words[2+i]>5000) return;
         for (size_t i=0;i<3;++i) cellGroupMillivolts[i]=words[2+i];
         cellTemperatureBytesRaw=words[5];
+        // Count at 6301 must report two sensors for this layout.
+        if (words[1]==2) {
+            sensorTemperatureC[0]=decodeTemperatureC(uint16_t(words[5]>>8));
+            sensorTemperatureC[1]=decodeTemperatureC(uint16_t(words[5]&0xff));
+        }
     }
     bool cellGroupsKnown() const {
         return hasReading(cellGroupMillivolts[0]) &&

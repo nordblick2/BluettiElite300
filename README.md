@@ -70,6 +70,9 @@ Pack flow: discharging
 Pack SOC: 86 %
 Pack SOH (provisional): 100 %
 Cell groups: 3317 / 3317 / 3316 mV
+Pack temperature (provisional): 21 C
+Temperature sensor 1 (provisional): 21 C
+Temperature sensor 2 (provisional): 20 C
 Pack temperature candidate (raw): 61
 Cell temperature candidates (raw): 61 / 60
 ```
@@ -188,6 +191,8 @@ do not initiate additional BLE traffic and do not require another task.
   unless explicitly removed; the measurement baselines are reset.
 - Raw diagnostic blocks that are sampled in rotation do not have change
   callbacks. The decoded and individually named raw temperature fields do.
+  Temperature callbacks report changes to the signed Celsius estimate
+  (including availability); the original raw callback types remain available.
 
 | Group | `MeasurementType` values (also suffixes of `onChange...`) |
 |---|---|
@@ -195,7 +200,7 @@ do not initiate additional BLE traffic and do not require another task.
 | State and time | `PowerFlow`, `TimeToFull`, `TimeToEmpty`, `RemainingTime`, `GridConnected` |
 | AC measurements | `AcInputVoltage`, `AcInputCurrent`, `AcOutputVoltage`, `AcOutputCurrent`, `AcOutputFrequency` |
 | Battery and pack | `BatteryVoltage`, `BatteryCurrent`, `BatteryPower`, `PackVoltage`, `PackCurrent`, `PackFlow`, `PackSoc`, `PackSoh` |
-| Cell groups and unscaled temperature candidates | `CellGroups`, `PackTemperatureRaw`, `CellTemperatureRaw` |
+| Cell groups and temperature | `CellGroups`, `PackTemperature`, `SensorTemperatures`, `PackTemperatureRaw`, `CellTemperatureRaw` |
 | Energy (provisional map) | `DcOutputEnergy`, `AcOutputEnergy`, `DcChargeEnergy`, `AcChargeEnergy` |
 
 `AcOutput` refers to power in watts; `AcOutputEnabled` refers to the
@@ -266,7 +271,7 @@ reading. Other optional and core reads remain enabled.
 | 6009 | Pack flow | 0 idle, 1 charging, 2 discharging; matched home register 103 |
 | 6006 | Pack SOH | Probable %, not independently verified |
 | 6302–6304 | Three cell-group voltages | mV; sum agrees with pack voltage under load and charge |
-| 6007, 6305 | Candidate temperature word / bytes | Unconverted raw values; encoding unknown |
+| 6007, 6305 | Pack temperature and two sensor bytes | Provisional Celsius: raw minus 40; raw values retained |
 | 150–157 | Lifetime energy counters | Low word first, 0.1 kWh; provisional V2 map |
 
 Power and AC voltage/current assignments agree with the community
@@ -305,12 +310,29 @@ The home, pack and sub-pack blocks are now requested on every poll,
 with the same optional-block error handling. Raw home/pack/sub-pack
 words are available in the snapshot even if raw diagnostics are disabled.
 
+### Provisional temperature decoding
+
+The community V2 protocol uses Celsius plus 40 for temperatures on related
+Bluetti models (see the [BLE register discussion](https://github.com/Ellmondo/bluetti-bt-connect-lib/issues/2)
+and [EP2000 comparison](https://github.com/bluetti-community/bluetti-registers/issues/42)).
+On this EL300, after several hours since charging, a room thermometer read
+20.7 °C; 6007 was 63 and 6305 was 0x3F3E (63/62). This yields an estimated
+23 °C pack value and 23/22 °C for the two sensors, consistent with the
+room temperature and residual heat. Raw Fahrenheit would imply about
+17.2/16.7 °C, below the room temperature.
+
+The snapshot exposes signed `packTemperatureC` and `sensorTemperatureC[2]`.
+`hasTemperature()` checks the `NoTemperature` sentinel; the raw fields
+are preserved. The two sensor outputs require 6301 == 2, and the values
+are only estimates pending independent EL300 calibration. The sensors'
+physical locations and the exact aggregate statistic of 6007 are unknown.
+`onChangePackTemperature()` and `onChangeSensorTemperatures()` provide
+monitoring callbacks for the decoded estimates.
+
 ### Remaining experimental diagnostics
 
-The temperature encoding, DC/PV input
-voltage/current and fault-code mapping remain unverified. Registers 152
-and 156 are **not** treated as temperature. No temperature unit is
-assigned to 6007 or the two bytes of 6305.
+DC/PV input voltage/current and fault-code mapping remain unverified.
+Registers 152 and 156 are **not** treated as temperature.
 
 The test application enables `RAW_DIAGNOSTICS` by default, printing
 the core raw blocks plus one extra block per poll in rotation.
@@ -320,8 +342,8 @@ The class itself leaves these extra diagnostic reads disabled unless
 | Raw block | Purpose |
 |---|---|
 | 100–109 | Home battery summary, time/status, and unknown words |
-| 6000–6012 | Pack summary; 6007 temperature candidate and unknown limits/status words remain raw |
-| 6300–6315 | Cell-group voltages and possible temperature bytes |
+| 6000–6012 | Pack summary, raw temperature and unknown limits/status words |
+| 6300–6315 | Cell-group voltages and two temperature sensor bytes |
 | 1213–1214 | Candidate DC/PV input voltage/current |
 | 3000–3009 | Candidate fault-history area; all zero in the captures so far |
 
@@ -334,10 +356,12 @@ Raw blocks are valid only in the snapshot in which they were sampled.
 The following decoding and validation tasks remain open. A register response
 alone is not proof of its meaning, units or availability on every firmware.
 
-- [ ] **Battery temperature (6007, 6305):** confirm the encoding and units
-  against an independent temperature measurement or documented register map.
-  The pack word rose from 61 to 62 while the two candidate sensor bytes
-  rose from 61/60 to 62/61; do not assume Celsius, Fahrenheit or an offset.
+- [x] **Temperature encoding lead (6007, 6305):** related V2 devices use
+  raw minus 40 °C. EL300 idle capture 63/62 at 20.7 °C room temperature
+  supports the interpretation; provisional decoding is implemented.
+- [ ] **EL300 temperature calibration:** compare the reported Celsius values
+  against an independent pack temperature reference, if available, and
+  establish sensor locations/aggregate type. Hardware-test the new output.
 - [x] **Pack current and direction (6004, 6009):** 6004 reports a positive
   magnitude in 0.1 A, matching register 101 during discharge and charge
   within 0.2 A. 6009 matched 103: 0 idle, 1 charging, 2 discharging.

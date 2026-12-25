@@ -95,8 +95,22 @@ int main() {
     o.data.packSoh=100;
     o.data.packTemperatureRaw=62;
     o.data.cellTemperatureBytesRaw=0x3e3d;
+    o.data.packTemperatureC=22;
+    o.data.sensorTemperatureC[0]=22;
+    o.data.sensorTemperatureC[1]=21;
     for(unsigned i=0;i<static_cast<unsigned>(M::Count);++i)
         assert(bluetti_detail::measurementValue(o.data,static_cast<M>(i)).known);
+    int tempCalls=0, sensorCalls=0;
+    o.monitor.onChange(M::PackTemperature,[&](Owner&){++tempCalls;});
+    o.monitor.onChange(M::SensorTemperatures,[&](Owner&){++sensorCalls;});
+    o.publish();
+    assert(tempCalls==1 && sensorCalls==1);
+    o.data.packTemperatureC=-5;
+    o.data.sensorTemperatureC[1]=BluettiElite300Telemetry::NoTemperature;
+    o.publish();
+    assert(tempCalls==2 && sensorCalls==2);
+    o.publish();
+    assert(tempCalls==2 && sensorCalls==2);
     int remainingCalls=0;
     o.monitor.onChange(M::RemainingTime,[&](Owner&){++remainingCalls;});
     o.publish();

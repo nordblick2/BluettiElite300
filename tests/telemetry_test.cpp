@@ -68,5 +68,22 @@ int main() {
     assert(!d.hasReading(d.packSoh) && !d.hasReading(d.packCurrentDeciamps) && d.packFlow==T::Flow::Unknown);
     charge[0]=0xffff; d.decodeHome(charge);
     assert(!d.hasReading(d.batteryVoltageCentivolts) && !d.hasReading(d.batteryCurrentDeciamps));
-    puts("Telemetry: optional values, time, flow, counter word order, grid status, battery and cell capture replay: OK");
+    // 20.7 C room, several hours after charging. Offset remains provisional.
+    uint16_t idlePack[13]={0,0,0,0x03e5,2,97,100,0x003f,0x0022,0,0x006a,0x0274,0x24cc};
+    d.decodePack(idlePack);
+    assert(d.packTemperatureC==23 && d.packTemperatureRaw==63);
+    assert(d.packFlow==T::Flow::Idle && d.packCurrentDeciamps==2);
+    uint16_t idleCells[16]={3,2,0x0cfc,0x0cfd,0x0cfd,0x3f3e};
+    d.decodeSubPack(idleCells);
+    assert(d.sensorTemperatureC[0]==23 && d.sensorTemperatureC[1]==22);
+    assert(T::decodeTemperatureC(30)==-10 && T::decodeTemperatureC(40)==0);
+    assert(T::decodeTemperatureC(0xff)==T::NoTemperature);
+    assert(T::decodeTemperatureC(0xffff)==T::NoTemperature);
+    idleCells[5]=0xff3e; d.decodeSubPack(idleCells);
+    assert(d.sensorTemperatureC[0]==T::NoTemperature && d.sensorTemperatureC[1]==22);
+    idleCells[1]=1; d.decodeSubPack(idleCells);
+    assert(!d.hasTemperature(d.sensorTemperatureC[0]) && !d.hasTemperature(d.sensorTemperatureC[1]));
+    idlePack[7]=0xffff; d.decodePack(idlePack);
+    assert(!d.hasTemperature(d.packTemperatureC));
+    puts("Telemetry: optional values, time, flow, counter word order, grid status, battery, cell and temperature capture replay: OK");
 }

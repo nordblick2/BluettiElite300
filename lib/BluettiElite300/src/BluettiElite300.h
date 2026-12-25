@@ -94,6 +94,9 @@ public:
     bool onChangeDcChargeEnergy(ChangeCallback cb) { return onChange(MeasurementType::DcChargeEnergy,std::move(cb)); }
     bool onChangeAcChargeEnergy(ChangeCallback cb) { return onChange(MeasurementType::AcChargeEnergy,std::move(cb)); }
 
+    bool onChangePackTemperature(ChangeCallback cb) { return onChange(MeasurementType::PackTemperature,std::move(cb)); }
+    bool onChangeSensorTemperatures(ChangeCallback cb) { return onChange(MeasurementType::SensorTemperatures,std::move(cb)); }
+
     Error lastError() const { return error_; }
     uint8_t modbusException() const { return exception_; }
     const char* errorText() const;

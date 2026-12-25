@@ -107,6 +107,14 @@ void loop() {
                    unsigned(d.cellGroupMillivolts[0]),unsigned(d.cellGroupMillivolts[1]),
                    unsigned(d.cellGroupMillivolts[2]));
         else printf("Cell groups: n/a\n");
+        if(d.hasTemperature(d.packTemperatureC))
+            printf("Pack temperature (provisional): %d C\n",int(d.packTemperatureC));
+        else printf("Pack temperature: n/a\n");
+        for(size_t i=0;i<2;++i) {
+            if(d.hasTemperature(d.sensorTemperatureC[i]))
+                printf("Temperature sensor %u (provisional): %d C\n",unsigned(i+1),int(d.sensorTemperatureC[i]));
+            else printf("Temperature sensor %u: n/a\n",unsigned(i+1));
+        }
         if(d.hasReading(d.packTemperatureRaw))
             printf("Pack temperature candidate (raw): %u\n",unsigned(d.packTemperatureRaw));
         if(d.hasReading(d.cellTemperatureBytesRaw))
