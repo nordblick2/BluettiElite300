@@ -1,10 +1,13 @@
+/** @file BluettiMonitor.h
+ * @brief Measurement identifiers, comparison keys and callback dispatch.
+ */
 #pragma once
 #include "BluettiTelemetry.h"
 #include <functional>
 #include <memory>
 #include <utility>
 
-// Use BluettiElite300::MeasurementType (or the global MeasurementType alias).
+/// @brief Measurement identifiers for onChange(); see the convenience methods for units.
 enum class BluettiMeasurementType : uint8_t {
     Soc, AcInput, DcInput, AcOutput, DcOutput, AcOutputEnabled, DcOutputEnabled,
     PowerBalance, PowerFlow, TimeToFull, TimeToEmpty, RemainingTime, GridConnected,
@@ -15,16 +18,31 @@ enum class BluettiMeasurementType : uint8_t {
     PackTemperature, SensorTemperatures,
     Count
 };
+/**
+ * @brief Convenience alias for BluettiMeasurementType.
+ */
 using MeasurementType = BluettiMeasurementType;
 
 namespace bluetti_detail {
+/// @brief Lossless comparison key and its availability flag.
 struct MonitoredValue {
     bool known;
     int64_t value;
 };
+/**
+ * @brief Convert an optional word into a comparison key.
+ * @param word Unsigned measurement or NoReading.
+ * @return Availability flag and exact value.
+ */
 inline MonitoredValue optionalWord(uint16_t word) {
     return {BluettiElite300Telemetry::hasReading(word), word};
 }
+/**
+ * @brief Build the exact comparison key for a particular telemetry field.
+ * @param d Published snapshot.
+ * @param type Measurement identifier.
+ * @return A known value or an unavailable key; multi-field measurements are packed losslessly.
+ */
 inline MonitoredValue measurementValue(const BluettiElite300Telemetry& d, MeasurementType type) {
     using M = MeasurementType;
     using Flow = BluettiElite300Telemetry::Flow;
@@ -89,13 +107,25 @@ inline MonitoredValue measurementValue(const BluettiElite300Telemetry& d, Measur
     return {false,0};
 }
 
-// One callback per measurement. Independent baselines make registration and
-// replacement after the first poll behave exactly like a new subscription.
+/**
+ * @brief Hardware-independent, per-measurement and lifecycle callback dispatcher.
+ * @tparam Owner Reader type supplied to callbacks by reference.
+ * @details Independent baselines are reset on registration and disconnect.
+ */
 template<class Owner>
 class MeasurementMonitor {
 public:
+    /**
+     * @brief Callable receiving the monitored owner by reference.
+     */
     using Callback = std::function<void(Owner&)>;
 
+    /**
+     * @brief Register or replace one measurement callback and reset its baseline.
+     * @param type Measurement identifier.
+     * @param cb Callable, or nullptr to remove.
+     * @return True for a valid measurement identifier.
+     */
     bool onChange(MeasurementType type, Callback cb) {
         const size_t i=static_cast<size_t>(type);
         if(i>=Count) return false;
@@ -107,14 +137,34 @@ public:
         return true;
     }
     // Lifecycle callbacks report usable-session transitions, not raw GATT events.
+    /**
+     * @brief Register or replace the session-start callback.
+     * @param cb Callable, or nullptr to remove.
+     */
     void onConnect(Callback cb) {
         connect_=cb ? std::make_shared<Callback>(std::move(cb)) : nullptr;
     }
+    /**
+     * @brief Register or replace the session-loss callback.
+     * @param cb Callable, or nullptr to remove.
+     */
     void onDisconnect(Callback cb) {
         disconnect_=cb ? std::make_shared<Callback>(std::move(cb)) : nullptr;
     }
+    /**
+     * @brief Remove both lifecycle callbacks without resetting the session.
+     */
     void clearLifecycleCallbacks() { connect_.reset(); disconnect_.reset(); }
+    /**
+     * @brief Check whether a usable-session start has been recorded.
+     * @return True after the first successful notification, until session loss.
+     */
     bool sessionActive() const { return sessionActive_; }
+    /**
+     * @brief Reset baselines and emit one disconnect event for an active session.
+     * @param owner Owner reference passed to the callback.
+     * @note Ignored during dispatch or when no usable session was active (baselines are still reset if not dispatching).
+     */
     void notifyDisconnected(Owner& owner) {
         if(dispatching_) return;
         resetBaselines();
@@ -124,13 +174,29 @@ public:
         auto cb=disconnect_;
         if(cb) (*cb)(owner);
     }
+    /**
+     * @brief Remove all measurement registrations and their baselines.
+     */
     void clear() {
         for(auto& slot:slots_) slot=Slot{};
     }
+    /**
+     * @brief Reset all measurement baselines, retaining callbacks and lifecycle state.
+     */
     void resetBaselines() {
         for(auto& slot:slots_) { slot.seen=false; slot.known=false; slot.value=0; }
     }
+    /**
+     * @brief Check whether a callback is executing.
+     * @return True during synchronous measurement or lifecycle dispatch.
+     */
     bool dispatching() const { return dispatching_; }
+    /**
+     * @brief Publish callback events for a valid snapshot, connecting first if necessary.
+     * @param owner Owner reference supplied to callbacks.
+     * @param sample Current successfully published snapshot.
+     * @note Ignores invalid snapshots and recursive dispatch; callbacks run in enum order.
+     */
     void notify(Owner& owner,const BluettiElite300Telemetry& sample) {
         if(dispatching_ || !sample.valid) return;
         // Update baselines before calling user code (including self-removal).
@@ -160,7 +226,14 @@ public:
 private:
     struct Guard {
         bool& flag;
+        /**
+         * @brief Mark the dispatcher as active for the lifetime of the guard.
+         * @param f Reference to the dispatch flag.
+         */
         explicit Guard(bool& f):flag(f){flag=true;}
+        /**
+         * @brief Clear the dispatch flag when leaving callback dispatch.
+         */
         ~Guard(){flag=false;}
     };
     static constexpr size_t Count=static_cast<size_t>(MeasurementType::Count);

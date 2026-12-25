@@ -1,3 +1,6 @@
+/** @file BluettiCbc.h
+ * @brief AES-CBC block chaining and public known-answer tests.
+ */
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
@@ -7,6 +10,17 @@ namespace bluetti_detail {
 // Standard CBC chaining with a supplied AES single-block primitive.
 // The local buffers are 16-byte aligned; the wire buffers need not be.
 // The callback returns zero on success, like mbedTLS AES ECB.
+/**
+ * @brief Perform CBC chaining with aligned AES single-block buffers.
+ * @tparam Ecb Block cipher callable returning zero on success.
+ * @param encrypt True to encrypt, false to decrypt.
+ * @param iv 16-byte initialisation vector; updated to the final chaining block on success.
+ * @param in Input bytes; alignment is not required.
+ * @param n Number of bytes, nonzero and a multiple of 16.
+ * @param out Destination buffer of at least n bytes.
+ * @param ecb Configured AES single-block encryptor or decryptor.
+ * @return True on success, false for invalid input or a cipher failure.
+ */
 template<class Ecb>
 bool cbcBlocks(bool encrypt, uint8_t* iv, const uint8_t* in, size_t n,
                uint8_t* out, Ecb ecb) {
@@ -61,6 +75,13 @@ static constexpr uint8_t Cipher256[] = {
     0xb2,0xeb,0x05,0xe2,0xc3,0x9b,0xe9,0xfc,0xda,0x6c,0x19,0x07,0x8c,0x6a,0x9d,0x1b
 };
 // Same misalignments as the real handshake (2 bytes) and session (6 bytes).
+/**
+ * @brief Test CBC encryption and decryption against public NIST vectors.
+ * @tparam Aes Cipher callable matching the library AES adapter.
+ * @param aes AES adapter under test.
+ * @param secure True to test AES-256, false for AES-128.
+ * @return True if both ciphertext and recovered plaintext match.
+ */
 template<class Aes>
 bool testCbc(Aes aes, bool secure) {
     const auto* key=secure?Key256:Key128;

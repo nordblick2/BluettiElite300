@@ -1,3 +1,6 @@
+/** @file BluettiElite300.cpp
+ * @brief BLE transport, secure session, polling and cryptographic helpers.
+ */
 #include "BluettiElite300.h"
 #include "BluettiProtocol.h"
 #include "BluettiCbc.h"
@@ -30,7 +33,20 @@ const uint8_t VerifyPoint[] = {
     0x72,0x49,0x5e,0x3a,0x8f,0xd6,0xf3,0x0e,0xa9,0x6d,0xe2,0xf4,0xb3,0xce,0x60,0xb2,
     0x51,0xee,0x21,0xac,0x66,0x7c,0xf8,0xa7,0x1e,0x18,0xb4,0x6b,0x66,0x4e,0xae,0xff,
     0xe3,0xc4,0x89,0xf2,0x4f,0x69,0x5b,0x64,0x11,0xdb,0x7e,0x22,0xcc,0xc8,0x5a,0x85,0x94};
+/**
+ * @brief Fill a buffer using the ESP32 hardware random source.
+ * @param dest Destination byte buffer.
+ * @param n Number of bytes to generate.
+ * @return Zero, as required by the mbedTLS RNG interface.
+ */
 int rng(void*, unsigned char* dest, size_t n) { esp_fill_random(dest,n); return 0; }
+/**
+ * @brief Compute the protocol-required MD5 digest across mbedTLS versions.
+ * @param p Input bytes.
+ * @param n Number of bytes.
+ * @param out Destination of at least 16 bytes.
+ * @return mbedTLS status code (zero on success).
+ */
 int md5(const uint8_t* p,size_t n,uint8_t* out) {
 #if MBEDTLS_VERSION_MAJOR >= 3
     return mbedtls_md5(p,n,out);
@@ -38,6 +54,13 @@ int md5(const uint8_t* p,size_t n,uint8_t* out) {
     return mbedtls_md5_ret(p,n,out);
 #endif
 }
+/**
+ * @brief Compute SHA-256 across mbedTLS versions.
+ * @param p Input bytes.
+ * @param n Number of bytes.
+ * @param out Destination of at least 32 bytes.
+ * @return mbedTLS status code (zero on success).
+ */
 int sha256(const uint8_t* p,size_t n,uint8_t* out) {
 #if MBEDTLS_VERSION_MAJOR >= 3
     return mbedtls_sha256(p,n,out,0);
@@ -45,21 +68,55 @@ int sha256(const uint8_t* p,size_t n,uint8_t* out) {
     return mbedtls_sha256_ret(p,n,out,0);
 #endif
 }
+/**
+ * @brief RAII wrapper for an mbedTLS elliptic-curve group.
+ */
 struct Group {
     mbedtls_ecp_group v;
+    /**
+     * @brief Initialise the curve group.
+     */
     Group(){mbedtls_ecp_group_init(&v);}
+    /**
+     * @brief Free the curve group.
+     */
     ~Group(){mbedtls_ecp_group_free(&v);}
 };
+/**
+ * @brief RAII wrapper for an mbedTLS elliptic-curve point.
+ */
 struct Point {
     mbedtls_ecp_point v;
+    /**
+     * @brief Initialise the curve point.
+     */
     Point(){mbedtls_ecp_point_init(&v);}
+    /**
+     * @brief Free the curve point.
+     */
     ~Point(){mbedtls_ecp_point_free(&v);}
 };
+/**
+ * @brief RAII wrapper for an mbedTLS multiprecision integer.
+ */
 struct Integer {
     mbedtls_mpi v;
+    /**
+     * @brief Initialise the MPI.
+     */
     Integer(){mbedtls_mpi_init(&v);}
+    /**
+     * @brief Free the MPI.
+     */
     ~Integer(){mbedtls_mpi_free(&v);}
 };
+/**
+ * @brief Construct a plaintext key-exchange frame.
+ * @param kind Message type.
+ * @param p Payload bytes.
+ * @param n Payload size in bytes.
+ * @return Frame containing magic, type, length, payload and additive checksum.
+ */
 std::vector<uint8_t> kex(uint8_t kind,const uint8_t* p,uint8_t n) {
     std::vector<uint8_t> b{0x2a,0x2a,kind,n};
     b.insert(b.end(),p,p+n);
@@ -67,6 +124,17 @@ std::vector<uint8_t> kex(uint8_t kind,const uint8_t* p,uint8_t n) {
     b.push_back(s>>8); b.push_back(s);
     return b;
 }
+/**
+ * @brief Run the native mbedTLS CBC path for self-test comparison.
+ * @param enc True for encryption, false for decryption.
+ * @param key 16-byte or 32-byte AES key.
+ * @param secure Select AES-256 when true, AES-128 otherwise.
+ * @param iv 16-byte initialisation vector, updated by CBC.
+ * @param in Input bytes.
+ * @param n Input size, multiple of 16.
+ * @param out Destination buffer.
+ * @return True if mbedTLS succeeds.
+ */
 bool aesNative(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
          const uint8_t* in,size_t n,uint8_t* out) {
     mbedtls_aes_context ctx;
@@ -79,6 +147,17 @@ bool aesNative(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
 }
 // Use the standard CBC chain with an aligned, single-block mbedTLS call.
 // Avoid multi-block CBC DMA with the unaligned two-/six-byte BLE frame headers.
+/**
+ * @brief Run AES-CBC with aligned individual AES blocks.
+ * @param enc True for encryption, false for decryption.
+ * @param key 16-byte or 32-byte AES key.
+ * @param secure Select AES-256 when true, AES-128 otherwise.
+ * @param iv 16-byte initialisation vector, updated on success.
+ * @param in Input bytes; alignment is not required.
+ * @param n Input size, nonzero multiple of 16.
+ * @param out Destination buffer.
+ * @return True if the configured cipher and CBC chaining succeed.
+ */
 bool aes(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
          const uint8_t* in,size_t n,uint8_t* out) {
     mbedtls_aes_context ctx;
@@ -91,6 +170,11 @@ bool aes(bool enc,const uint8_t* key,bool secure,uint8_t* iv,
     mbedtls_aes_free(&ctx);
     return ok;
 }
+/**
+ * @brief Verify a fixed public ECDSA known-answer test.
+ * @param negative True to corrupt the hash and exercise rejection.
+ * @return mbedTLS verification status, zero for acceptance.
+ */
 int ecdsaKnownAnswer(bool negative) {
     // Public, fixed, independently generated test vector; no device keys.
     const uint8_t pub[] = {

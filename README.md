@@ -430,6 +430,22 @@ The KEX checksum, ECDSA peer signature, device model, Modbus CRC and frame
 lengths must all validate. The original core telemetry was successfully read
 on an ESP32-H2 Super Mini using this configuration.
 
+## API documentation (Doxygen)
+
+All library methods have English Doxygen-compatible documentation, including
+parameters, return values, units, availability and callback semantics. This
+covers both the public reader API and its internal transport, telemetry,
+monitoring and protocol helpers.
+
+Install Doxygen, then generate the HTML reference from the repository root:
+
+```sh
+doxygen Doxyfile
+```
+
+Open `.pio/doxygen/index.html` in a browser. The generated output is kept
+outside version control by the existing `.pio/` ignore rule.
+
 ## Project structure
 
 - `platformio.ini`: H2, ESP32, S3 and pinned NimBLE dependency.

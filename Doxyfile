@@ -1,0 +1,21 @@
+# Generate from the repository root using: doxygen Doxyfile
+PROJECT_NAME           = "BluettiElite300"
+PROJECT_BRIEF          = "Read-only ESP32 BLE telemetry API"
+OUTPUT_LANGUAGE        = English
+OUTPUT_DIRECTORY       = .pio
+INPUT                  = README.md lib/BluettiElite300/src
+FILE_PATTERNS          = *.h *.cpp *.md
+RECURSIVE              = YES
+USE_MDFILE_AS_MAINPAGE = README.md
+MARKDOWN_SUPPORT       = YES
+EXTRACT_PRIVATE        = YES
+EXTRACT_STATIC         = YES
+EXTRACT_ALL            = NO
+HIDE_UNDOC_MEMBERS     = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES
+GENERATE_HTML          = YES
+HTML_OUTPUT            = doxygen
+GENERATE_LATEX         = NO
+HAVE_DOT               = NO
+QUIET                  = YES
