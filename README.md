@@ -377,8 +377,9 @@ alone is not proof of its meaning, units or availability on every firmware.
   and optional-value availability changes (covered by host tests).
 - [x] **Lifecycle callbacks (power cycle):** the project owner confirmed
   onConnect/onDisconnect on the H2 when switching the Elite 300 off and on.
-- [ ] **Lifecycle callbacks (explicit shutdown):** hardware-verify the
-  disconnect event from an explicit end() call.
+- [x] **Lifecycle callbacks (explicit shutdown/restart):** the project owner
+  confirmed a successful end()/begin() cycle on the H2, with the restart
+  requested in a callback and executed outside callback dispatch.
 
 No writes, fault injection, or battery disassembly are required. Individual
 parallel-cell voltages are not assumed to be available: three series cell-group
@@ -431,8 +432,8 @@ changes, optional availability, baseline reset, replacement/removal,
 mutable callback state, recursive dispatch protection and session lifecycle
 ordering/deduplication. The project owner also confirmed lifecycle callbacks
 on the ESP32-H2 Super Mini when switching the Elite 300 off and on. Explicit
-end() notification and measurement replay behavior after reconnect remain
-separate hardware checks.
+end()/begin() lifecycle behavior was also confirmed by the project owner.
+Measurement replay behavior after reconnect remains a separate hardware check.
 The host telemetry test replays the owner's load and
 grid-charging register captures. PlatformIO and an Arduino
 toolchain were not available in the development environment, so this revision
