@@ -375,8 +375,10 @@ alone is not proof of its meaning, units or availability on every firmware.
   reference-based callbacks work on the ESP32-H2 Super Mini.
 - [ ] **Monitoring edge cases:** hardware-verify notifications after reconnect
   and optional-value availability changes (covered by host tests).
-- [ ] **Lifecycle callbacks:** verify onConnect/onDisconnect on the H2 during
-  initial connection, interruption, reconnect and explicit end().
+- [x] **Lifecycle callbacks (power cycle):** the project owner confirmed
+  onConnect/onDisconnect on the H2 when switching the Elite 300 off and on.
+- [ ] **Lifecycle callbacks (explicit shutdown):** hardware-verify the
+  disconnect event from an explicit end() call.
 
 No writes, fault injection, or battery disassembly are required. Individual
 parallel-cell voltages are not assumed to be available: three series cell-group
@@ -427,7 +429,10 @@ the idle case and monitoring edge cases still need detailed device tests.
 The host monitoring test covers initial values,
 changes, optional availability, baseline reset, replacement/removal,
 mutable callback state, recursive dispatch protection and session lifecycle
-ordering/deduplication. The new lifecycle callbacks still need hardware testing.
+ordering/deduplication. The project owner also confirmed lifecycle callbacks
+on the ESP32-H2 Super Mini when switching the Elite 300 off and on. Explicit
+end() notification and measurement replay behavior after reconnect remain
+separate hardware checks.
 The host telemetry test replays the owner's load and
 grid-charging register captures. PlatformIO and an Arduino
 toolchain were not available in the development environment, so this revision
