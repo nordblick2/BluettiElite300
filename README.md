@@ -335,9 +335,10 @@ alone is not proof of its meaning, units or availability on every firmware.
 - [ ] **Firmware validation (idle and new pack fields):** repeat the decoded
   output check in idle; confirm the newly added pack current/flow output.
 
-- [ ] **Monitoring hardware test:** verify that the callback example runs
-  on the ESP32-H2 Super Mini, including initial values, load changes and
-  reconnect behavior.
+- [x] **Monitoring hardware test:** the project owner confirmed that the
+  reference-based callbacks work on the ESP32-H2 Super Mini.
+- [ ] **Monitoring edge cases:** hardware-verify notifications after reconnect
+  and optional-value availability changes (covered by host tests).
 
 No writes, fault injection, or battery disassembly are required. Individual
 parallel-cell voltages are not assumed to be available: three series cell-group
@@ -382,8 +383,10 @@ battery/cell-group blocks were hardware-validated by the project owner on an
 ESP32-H2 Super Mini. The decoded battery and cell-group output was also
 hardware-validated under a 59 W AC load (10.00 V, 9.5–9.8 A, cell groups
 3335–3336 mV) and during mains charging (10.14–10.16 V, 73.2–73.7 A).
-The new pack current/flow output, monitoring callbacks and the idle case
-still need device tests. The host monitoring test covers initial values,
+The project owner confirmed that reference-based monitoring callbacks work
+on the ESP32-H2 Super Mini on 2026-12-25. The new pack current/flow output,
+the idle case and monitoring edge cases still need detailed device tests.
+The host monitoring test covers initial values,
 changes, optional availability, baseline reset, replacement/removal,
 mutable callback state and recursive dispatch protection.
 The host telemetry test replays the owner's load and
