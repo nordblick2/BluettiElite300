@@ -49,6 +49,13 @@ public:
     bool onChange(MeasurementType type, ChangeCallback callback) {
         return monitor_.onChange(type,std::move(callback));
     }
+    // Notify once after the first valid snapshot of each session, before onChange.
+    // Disconnect notifies after an established session is invalidated, including end().
+    // Like onChange, pass nullptr to remove the registration.
+    void onConnect(ChangeCallback cb) { monitor_.onConnect(std::move(cb)); }
+    void onDisconnect(ChangeCallback cb) { monitor_.onDisconnect(std::move(cb)); }
+    void clearLifecycleCallbacks() { monitor_.clearLifecycleCallbacks(); }
+
     bool removeOnChange(MeasurementType type) { return onChange(type,nullptr); }
     void clearChangeCallbacks() { monitor_.clear(); }
 

@@ -96,6 +96,24 @@ public:
         slot.value=0;
         return true;
     }
+    // Lifecycle callbacks report usable-session transitions, not raw GATT events.
+    void onConnect(Callback cb) {
+        connect_=cb ? std::make_shared<Callback>(std::move(cb)) : nullptr;
+    }
+    void onDisconnect(Callback cb) {
+        disconnect_=cb ? std::make_shared<Callback>(std::move(cb)) : nullptr;
+    }
+    void clearLifecycleCallbacks() { connect_.reset(); disconnect_.reset(); }
+    bool sessionActive() const { return sessionActive_; }
+    void notifyDisconnected(Owner& owner) {
+        if(dispatching_) return;
+        resetBaselines();
+        if(!sessionActive_) return;
+        sessionActive_=false;
+        Guard guard(dispatching_);
+        auto cb=disconnect_;
+        if(cb) (*cb)(owner);
+    }
     void clear() {
         for(auto& slot:slots_) slot=Slot{};
     }
@@ -107,11 +125,12 @@ public:
         if(dispatching_ || !sample.valid) return;
         // Update baselines before calling user code (including self-removal).
         // Guard is also exception-safe on host builds that enable exceptions.
-        struct Guard {
-            bool& flag;
-            explicit Guard(bool& f):flag(f){flag=true;}
-            ~Guard(){flag=false;}
-        } guard(dispatching_);
+        Guard guard(dispatching_);
+        if(!sessionActive_) {
+            sessionActive_=true;
+            auto cb=connect_;
+            if(cb) (*cb)(owner);
+        }
         for(size_t i=0;i<Count;++i) {
             Slot& slot=slots_[i];
             if(!slot.callback) continue;
@@ -129,6 +148,11 @@ public:
         }
     }
 private:
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f):flag(f){flag=true;}
+        ~Guard(){flag=false;}
+    };
     static constexpr size_t Count=static_cast<size_t>(MeasurementType::Count);
     struct Slot {
         std::shared_ptr<Callback> callback;
@@ -137,6 +161,8 @@ private:
         int64_t value=0;
     };
     Slot slots_[Count];
+    std::shared_ptr<Callback> connect_, disconnect_;
+    bool sessionActive_=false;
     bool dispatching_=false;
 };
 }

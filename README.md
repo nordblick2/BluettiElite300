@@ -202,6 +202,42 @@ do not initiate additional BLE traffic and do not require another task.
 on/off state. Current callbacks monitor the magnitude; subscribe to
 the appropriate flow event for direction changes.
 
+### Connection lifecycle callbacks
+
+Lifecycle callbacks use the same reference signature as measurement callbacks:
+
+```cpp
+bluetti.onConnect([](BluettiElite300& device) {
+    printf("Session ready: SOC %u %%\n", unsigned(device.data().soc));
+});
+
+bluetti.onDisconnect([](BluettiElite300& device) {
+    printf("Session closed: %s\n", device.errorText());
+});
+```
+
+- `onConnect()` fires once per usable session, after BLE discovery,
+  encrypted handshake, model validation and the first complete telemetry
+  snapshot. It runs **before** the initial measurement-change callbacks.
+  It also fires after a successful reconnect.
+- `onDisconnect()` fires once when a previously usable session is
+  invalidated, including an explicit `end()` or restart through `begin()`.
+  The snapshot is invalid and `connected()` / `fresh()` are false inside
+  the callback. Inspect `lastError()` or `errorText()` for the cause;
+  explicit shutdown uses `Error::NotStarted`.
+- Disconnect detection is synchronous when the application calls
+  `update()`, `pollNow()`, or a register read detects a transport failure;
+  it is not an asynchronous BLE or device power-off notification.
+  Failed attempts before a first valid snapshot do not emit either event.
+- Register one callback per event before `begin()` or at any later time.
+  Registration after a session is established does not replay the event.
+  Passing `nullptr` removes the callback; `clearLifecycleCallbacks()`
+  removes both. Registrations survive restart/reconnect.
+  Destruction does not invoke application lifecycle callbacks.
+- The same reentrancy restrictions as measurement callbacks apply.
+  These events describe the reader's usable connection, not actual power-up
+  or power-off of the Elite 300.
+
 ### Required and optional reads
 
 The original three required telemetry reads are unchanged. Extra blocks are
@@ -339,6 +375,8 @@ alone is not proof of its meaning, units or availability on every firmware.
   reference-based callbacks work on the ESP32-H2 Super Mini.
 - [ ] **Monitoring edge cases:** hardware-verify notifications after reconnect
   and optional-value availability changes (covered by host tests).
+- [ ] **Lifecycle callbacks:** verify onConnect/onDisconnect on the H2 during
+  initial connection, interruption, reconnect and explicit end().
 
 No writes, fault injection, or battery disassembly are required. Individual
 parallel-cell voltages are not assumed to be available: three series cell-group
@@ -388,7 +426,8 @@ on the ESP32-H2 Super Mini on 2026-12-25. The new pack current/flow output,
 the idle case and monitoring edge cases still need detailed device tests.
 The host monitoring test covers initial values,
 changes, optional availability, baseline reset, replacement/removal,
-mutable callback state and recursive dispatch protection.
+mutable callback state, recursive dispatch protection and session lifecycle
+ordering/deduplication. The new lifecycle callbacks still need hardware testing.
 The host telemetry test replays the owner's load and
 grid-charging register captures. PlatformIO and an Arduino
 toolchain were not available in the development environment, so this revision

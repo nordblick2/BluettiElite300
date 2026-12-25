@@ -13,6 +13,12 @@ void acOutputChanged(BluettiElite300& device) {
 
 void setup() {
     Serial.begin(115200);
+    bluetti.onConnect([](BluettiElite300& device) {
+        printf("Session ready: SOC %u %%\n",unsigned(device.data().soc));
+    });
+    bluetti.onDisconnect([](BluettiElite300& device) {
+        printf("Session closed: %s\n",device.errorText());
+    });
     bluetti.onChangeAcOutput(acOutputChanged);
     bluetti.onChange(MeasurementType::Soc,[](BluettiElite300& device) {
         printf("SOC changed: %u %%\n",unsigned(device.data().soc));

@@ -103,5 +103,60 @@ int main() {
     o.data.flow=BluettiElite300Telemetry::Flow::Discharging;
     o.publish(); // Same minutes, opposite meaning.
     assert(remainingCalls==2);
-    puts("Monitoring: initial, change, availability, reconnect, removal, replacement, reentry: OK");
+    // Lifecycle events: no event before a complete valid snapshot; onConnect
+    // precedes measurements and onDisconnect is emitted once per lost session.
+    Owner session;
+    int eventOrder=0, connects=0, disconnects=0, measurements=0;
+    session.monitor.onConnect([&](Owner& b){
+        assert(&b==&session && b.data.valid && b.monitor.sessionActive());
+        assert(b.monitor.dispatching() && eventOrder==0);
+        ++connects;
+        eventOrder=1;
+        b.publish(); // Recursive polling is ignored.
+    });
+    session.monitor.onDisconnect([&](Owner& b){
+        assert(&b==&session && !b.data.valid && !b.monitor.sessionActive());
+        assert(b.monitor.dispatching() && eventOrder==2);
+        ++disconnects;
+        eventOrder=0;
+        b.monitor.notifyDisconnected(b); // No duplicate/reentry.
+    });
+    session.monitor.onChange(M::AcOutput,[&](Owner& b){
+        assert(b.data.valid && eventOrder==1);
+        ++measurements;
+        eventOrder=2;
+    });
+    session.publish();
+    session.monitor.notifyDisconnected(session); // Failed connection attempt.
+    assert(connects==0 && disconnects==0 && measurements==0);
+    session.data.valid=true;
+    session.data.acOutputW=50;
+    session.publish();
+    session.publish();
+    assert(connects==1 && disconnects==0 && measurements==1);
+    session.data.valid=false;
+    session.monitor.notifyDisconnected(session);
+    session.monitor.notifyDisconnected(session);
+    assert(connects==1 && disconnects==1 && measurements==1);
+    session.data.valid=true;
+    session.publish(); // Same 50 W after reconnect must notify again.
+    assert(connects==2 && disconnects==1 && measurements==2);
+    session.monitor.onConnect(nullptr); // Remove registration.
+    session.monitor.clearLifecycleCallbacks();
+    session.data.valid=false;
+    session.monitor.notifyDisconnected(session);
+    assert(disconnects==1 && !session.monitor.sessionActive());
+    session.monitor.clear();
+    // A later registration is not replayed for an already active session.
+    session.data.valid=true;
+    session.publish();
+    session.monitor.onConnect([&](Owner&){++connects;});
+    session.publish();
+    assert(connects==2);
+    session.data.valid=false;
+    session.monitor.notifyDisconnected(session);
+    session.data.valid=true;
+    session.publish();
+    assert(connects==3);
+    puts("Monitoring: initial, change, availability, reconnect, removal, replacement, reentry, session lifecycle: OK");
 }

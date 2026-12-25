@@ -125,7 +125,11 @@ int ecdsaKnownAnswer(bool negative) {
 }
 
 
-BluettiElite300::~BluettiElite300(){ end(); }
+BluettiElite300::~BluettiElite300(){
+    // Never call application code while destroying the reader.
+    monitor_.clearLifecycleCallbacks();
+    end();
+}
 
 void BluettiElite300::trace(const char* fmt, ...) const {
     if (!debug_) return;
@@ -192,18 +196,21 @@ void BluettiElite300::drop() {
     mbedtls_platform_zeroize(handshakeKey_,sizeof(handshakeKey_));
     mbedtls_platform_zeroize(sessionKey_,sizeof(sessionKey_));
     data_.valid=false;
-    monitor_.resetBaselines();
+    monitor_.notifyDisconnected(*this);
 }
 void BluettiElite300::end() {
     if(monitor_.dispatching()) return;
+    started_=false; retrying_=false; firstPoll_=true;
+    error_=Error::NotStarted; exception_=0;
     drop();
     if(queue_) {vQueueDelete(queue_);queue_=nullptr;}
-    started_=false; retrying_=false; firstPoll_=true; peer_.clear();
-    data_=Telemetry{}; error_=Error::NotStarted; exception_=0;
+    peer_.clear();
+    data_=Telemetry{};
 }
 bool BluettiElite300::fail(Error e) {
     error_=e; trace("Error: %s (challenge=%d ready=%d)",errorText(),int(challenged_),int(ready_));
-    drop(); lastFailure_=millis(); retrying_=true; return false;
+    lastFailure_=millis(); retrying_=true;
+    drop(); return false;
 }
 bool BluettiElite300::connected() const {
     return ready_ && client_ && client_->isConnected();
@@ -221,8 +228,17 @@ bool BluettiElite300::pollNow() {
     if(monitor_.dispatching()) return false;
     if(!started_) {error_=Error::NotStarted;return false;}
     if(retrying_ && uint32_t(millis()-lastFailure_)<RetryMs) return false;
-    if(!connected() && !establish()) return false;
-    if(!poll()) return false;
+    if(!connected()) {
+        // Report loss of a previously usable session before trying a new one.
+        if(monitor_.sessionActive()) {error_=Error::Disconnected;exception_=0;}
+        if(!establish()) return false;
+    }
+    if(!poll()) {
+        // Some optional reads may detect a link loss without calling fail().
+        if(monitor_.sessionActive() && !connected()) return fail(Error::Disconnected);
+        return false;
+    }
+    if(!connected()) return fail(Error::Disconnected);
     lastPoll_=millis(); firstPoll_=false; retrying_=false; error_=Error::None;
     monitor_.notify(*this,data_);
     return true;
