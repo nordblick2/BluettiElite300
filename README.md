@@ -92,7 +92,7 @@ BluettiElite300 bluetti;
 void setup() {
     Serial.begin(115200);
     bluetti.setDebug(true);
-    // Optional: opt in to additional DC input and fault raw-register polling.
+    // Optional: opt in to additional DC input/output and fault raw-register polling.
     bluetti.setRawDiagnostics(true);
     bluetti.begin("", 3000);
 }
@@ -379,7 +379,8 @@ monitoring callbacks for the decoded estimates.
 
 ### Remaining experimental diagnostics
 
-DC/PV input voltage/current and fault-code mapping remain unverified.
+DC/PV input voltage/current, individual DC output measurements and fault-code
+mapping remain unverified.
 Registers 152 and 156 are **not** treated as temperature.
 
 The test application enables `RAW_DIAGNOSTICS` by default, printing
@@ -393,11 +394,19 @@ The class itself leaves these extra diagnostic reads disabled unless
 | 6000–6012 | Pack summary, raw temperature and unknown limits/status words |
 | 6300–6315 | Cell-group voltages and two temperature sensor bytes |
 | 1213–1214 | Candidate DC/PV input voltage/current |
+| 1400–1419 | Experimental DC output block; V2 leads 1406 (12 V power) and 1407 (12 V current), unverified on EL300 |
 | 3000–3009 | Candidate fault-history area; all zero in the captures so far |
 
 Zero words do not establish that a sensor exists or that no faults are present.
 A block that is rejected is skipped; a timeout may trigger one reconnect.
 Raw blocks are valid only in the snapshot in which they were sampled.
+
+For DC output investigation, collect at least two dumps of 1400–1419 in
+each state: DC disabled, DC enabled without a load, and DC enabled with a
+known 12 V load. Keep the AC output and USB loads off where practical.
+The extra block rotates once every three successful polls. Record the
+load type and any independently measured voltage/current, if available.
+Do not treat the combined DC output power as 12 V socket power.
 
 ## Open Points
 
@@ -417,6 +426,15 @@ alone is not proof of its meaning, units or availability on every firmware.
   percentage field; the observed value of 100 is not conclusive.
 - [ ] **DC/PV input voltage/current (1213–1214):** compare against the display
   or a known DC/solar input while charging; idle words alone are insufficient.
+- [ ] **12 V DC output telemetry (1400–1419):** compare disabled, unloaded
+  and loaded captures. Community V2 register candidates 1406/1407 may
+  represent 12 V power/current, but no dedicated voltage field is confirmed
+  and EL300 may not expose per-output measurements.
+- [ ] **Low-load power flow:** under 27–34 W DC output with no input,
+  registers 103 and 6009 initially both reported idle (0); after the
+  34 W load had been observed, both changed to discharging (2). The
+  device's threshold or delay is unknown. The library preserves reported
+  flow; signed battery power and remaining time stay unavailable while idle.
 - [ ] **Lifetime energy counters (150–157):** compare the increments against
   measured charging/output energy; verify all four counter assignments,
   scaling and word order. The AC charging counter rose from 2.4 to
@@ -440,8 +458,13 @@ alone is not proof of its meaning, units or availability on every firmware.
 - [x] **Firmware validation (charging):** the decoded battery/cell-group
   output ran successfully at 879–881 W AC input, with 61 W AC output
   and 96% SOC. The cell-group sum matched the pack voltage.
-- [ ] **Firmware validation (idle and new pack fields):** repeat the decoded
-  output check in idle; confirm the newly added pack current/flow output.
+- [x] **Engineering-unit API (v0.2.0) hardware validation:** ESP32-H2 Super
+  Mini log under 27–34 W DC load confirmed decimal voltage/current,
+  pack flow, remaining time and signed battery power. At 34 W DC output
+  with discharging reported, 9.96 V × 4.9 A yielded -48.8 W estimated battery
+  power. The three cell-group voltages totaled 9.962 V (3.320/3.321/3.321 V).
+- [ ] **Firmware validation (unloaded idle):** repeat with no load to confirm
+  idle output, current and direction independently of the low-load behavior.
 
 - [x] **Monitoring hardware test:** the project owner confirmed that the
   reference-based callbacks work on the ESP32-H2 Super Mini.

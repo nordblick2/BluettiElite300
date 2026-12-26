@@ -97,5 +97,19 @@ int main() {
     assert(!d.hasTemperature(d.sensorTemperatureC[0]) && !d.hasTemperature(d.sensorTemperatureC[1]));
     idlePack[7]=0xffff; d.decodePack(idlePack);
     assert(!d.hasTemperature(d.packTemperatureC));
+    // 27–34 W DC output capture: a reported idle state can coexist with
+    // real output and pack current. Do not invent a signed battery reading.
+    T dc;
+    dc.valid=true;
+    dc.dcOutputW=34.0f;
+    const uint16_t dcIdle[10]={0x03e4,0x002a,0x0057,0,0x1074,0x1074,0,1,1,0};
+    dc.decodeHome(dcIdle);
+    assert(dc.flow==T::Flow::Idle && near(dc.netPowerW(),-34.0));
+    assert(!T::hasReading(dc.batteryPowerW()) && dc.remainingMinutes()==T::NoReading);
+    const uint16_t dcDischarge[10]={0x03e4,0x0031,0x0057,2,0x1074,0x1074,0,1,1,0};
+    dc.decodeHome(dcDischarge);
+    assert(dc.flow==T::Flow::Discharging && near(dc.batteryPowerW(),-48.804));
+    assert(dc.remainingMinutes()==4212 && !dc.dcOutputRaw.valid);
+    static_assert(sizeof(dc.dcOutputRaw.words)/sizeof(uint16_t)==20,"DC output block length");
     puts("Telemetry: optional values, time, flow, counter word order, grid status, battery, cell and temperature capture replay: OK");
 }

@@ -124,6 +124,7 @@ void loop() {
             printRaw(6000,d.packRaw);
             printRaw(6300,d.subPackRaw);
             printRaw(1213,d.dcInputRaw);
+            printRaw(1400,d.dcOutputRaw);
             printRaw(3000,d.faultRaw);
         }
         fflush(stdout);

@@ -676,8 +676,9 @@ bool BluettiElite300::poll() {
         switch(diagnosticIndex_) {
         case 0: next.dcInputRaw.valid=readOptional(7,1213,2,next.dcInputRaw.words);break;
         case 1: next.faultRaw.valid=readOptional(8,3000,10,next.faultRaw.words);break;
+        case 2: next.dcOutputRaw.valid=readOptional(10,1400,20,next.dcOutputRaw.words);break;
         }
-        diagnosticIndex_=uint8_t((diagnosticIndex_+1)%2);
+        diagnosticIndex_=uint8_t((diagnosticIndex_+1)%3);
         if(!connected()) return false;
     }
     next.updatedMs=millis();next.valid=true;data_=next;

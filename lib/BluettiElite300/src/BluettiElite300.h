@@ -108,7 +108,7 @@ public:
     // Opt in before begin() to sample unverified V2 register blocks.
     /**
      * @brief Enable or disable additional experimental register polling.
-     * @param enabled True to sample DC/PV and fault blocks in rotation.
+     * @param enabled True to sample DC input/output and fault blocks in rotation.
      * @note Prefer configuring before begin(); core battery blocks are always read.
      */
     void setRawDiagnostics(bool enabled = true) { rawDiagnostics_ = enabled; }

@@ -79,11 +79,12 @@ struct BluettiElite300Telemetry {
     double dcChargeEnergyKWh = NAN; ///< Provisional lifetime DC/PV charging energy (kWh).
     double acChargeEnergyKWh = NAN; ///< Provisional lifetime AC charging energy (kWh).
 
-    // Home, pack and sub-pack are sampled each poll; DC input/fault diagnostics
+    // Home, pack and sub-pack are sampled each poll; DC input/output and fault diagnostics
     // rotate only when explicitly enabled. Undecoded words remain raw.
     RawBlock<10> homeRaw; ///< Raw registers 100–109, requested every poll.
     RawBlock<13> packRaw; ///< Raw registers 6000–6012, requested every poll.
     RawBlock<2> dcInputRaw; ///< Experimental DC/PV registers 1213–1214.
+    RawBlock<20> dcOutputRaw; ///< Experimental DC output registers 1400–1419.
     RawBlock<10> faultRaw; ///< Experimental fault-history registers 3000–3009.
     RawBlock<16> subPackRaw; ///< Raw registers 6300–6315, requested every poll.
 
