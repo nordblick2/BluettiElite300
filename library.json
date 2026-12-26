@@ -1,0 +1,25 @@
+{
+  "name": "BluettiElite300",
+  "version": "0.2.0",
+  "description": "Read-only Bluetti Elite 300 telemetry over BLE with NimBLE-Arduino.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nordblick2/BluettiElite300.git"
+  },
+  "frameworks": [
+    "arduino"
+  ],
+  "platforms": [
+    "espressif32"
+  ],
+  "headers": [
+    "BluettiElite300.h"
+  ],
+  "dependencies": {
+    "h2zero/NimBLE-Arduino": "2.5.1"
+  },
+  "build": {
+    "srcDir": "lib/BluettiElite300/src",
+    "includeDir": "lib/BluettiElite300/src"
+  }
+}

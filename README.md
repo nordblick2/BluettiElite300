@@ -43,6 +43,40 @@ automatically. If several units are visible, supply the BLE MAC address
 (e.g. AA:BB:CC:DD:EE:FF), not the serial number. The scan also resolves the
 BLE address type.
 
+## Use as a library in another PlatformIO project
+
+Add this repository to the existing ESP32 Arduino environment in your
+project's `platformio.ini`:
+
+```ini
+lib_deps =
+    https://github.com/nordblick2/BluettiElite300.git#main
+```
+
+Include the library from your own application:
+
+```cpp
+#include <BluettiElite300.h>
+
+BluettiElite300 bluetti;
+```
+
+The root `library.json` tells PlatformIO to compile only
+`lib/BluettiElite300/src` and automatically install NimBLE-Arduino 2.5.1.
+The repository's serial test application (`src/main.cpp`) is not part of
+the library build, so it does not conflict with your own `setup()` or
+`loop()`. Keep a compatible ESP32 Arduino platform in the consuming
+project (see the H2 environment above for the ESP32-H2 Super Mini).
+
+If PlatformIO already cached an older checkout, remove just its existing
+BluettiElite300 package from the relevant environment's
+`.pio/libdeps/<environment>/` directory and build again. Git must have
+access to the repository if authentication is required.
+
+For a local Arduino library installation, use the inner
+`lib/BluettiElite300` directory, which already contains
+`library.properties` and the Arduino-standard `src` layout.
+
 ## Example output (illustrative, not measured)
 
 ```text
@@ -519,6 +553,7 @@ outside version control by the existing `.pio/` ignore rule.
 
 ## Project structure
 
+- `library.json`: PlatformIO package manifest for use as a dependency.
 - `platformio.ini`: H2, ESP32, S3 and pinned NimBLE dependency.
 - `src/main.cpp`: serial test application.
 - `lib/BluettiElite300/src/BluettiElite300.{h,cpp}`: BLE/crypto class.
