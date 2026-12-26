@@ -31,30 +31,37 @@ int main() {
     o.publish(); // Timestamp alone never notifies.
     assert(acCalls==1);
     o.data.acOutputW=59;
-    o.data.acOutputDecivolts=2308;
+    o.data.acOutputVoltageV=230.8f;
     o.data.acOn=true;
-    o.data.cellGroupMillivolts[0]=3335;
-    o.data.cellGroupMillivolts[1]=3336;
-    o.data.cellGroupMillivolts[2]=3336;
+    o.data.cellGroupVoltagesV[0]=3.335f;
+    o.data.cellGroupVoltagesV[1]=3.336f;
+    o.data.cellGroupVoltagesV[2]=3.336f;
     o.data.energyValid=true;
-    o.data.acChargeEnergyTenthsKWh=0x80000000u;
+    o.data.dcOutputEnergyKWh=o.data.acOutputEnergyKWh=o.data.dcChargeEnergyKWh=0.0;
+    o.data.acChargeEnergyKWh=214748364.8;
     o.publish();
     assert(acCalls==2 && voltCalls==1 && cellCalls==1 && energyCalls==1 && enabledCalls==2);
-    o.data.cellGroupMillivolts[1]=3335;
-    o.data.acChargeEnergyTenthsKWh++;
+    o.data.cellGroupVoltagesV[1]=3.335f;
+    o.data.acChargeEnergyKWh+=0.1;
     o.publish();
     assert(acCalls==2 && cellCalls==2 && energyCalls==2);
-    o.data.acOutputDecivolts=BluettiElite300Telemetry::NoReading;
+    o.data.acOutputVoltageV=NAN;
     o.publish();
     assert(voltCalls==2); // Available -> unavailable.
     o.publish();
     assert(voltCalls==2);
-    o.data.acOutputDecivolts=2308;
+    o.data.acOutputVoltageV=230.8f;
     o.publish();
     assert(voltCalls==3); // Recovered.
     o.monitor.resetBaselines();
     o.publish();
     assert(acCalls==3 && voltCalls==4 && cellCalls==3 && energyCalls==3 && enabledCalls==3);
+    o.data.acOutputW=59.5f;
+    o.data.acOutputVoltageV=230.9f;
+    o.publish();
+    assert(acCalls==4 && voltCalls==5);
+    o.publish();
+    assert(acCalls==4 && voltCalls==5);
     int replacements=0;
     o.monitor.onChange(M::AcOutput,[&](Owner& b){
         ++replacements;
@@ -63,7 +70,7 @@ int main() {
     o.publish();
     o.data.acOutputW=60;
     o.publish();
-    assert(acCalls==3 && replacements==1);
+    assert(acCalls==4 && replacements==1);
     // Mutable capture state is retained between calls.
     struct Counter {
         int n=0;
@@ -86,11 +93,11 @@ int main() {
     o.data.packFlow=BluettiElite300Telemetry::Flow::Charging;
     o.data.timeToFullMin=o.data.timeToEmptyMin=10;
     o.data.acStatus=3;
-    o.data.acInputDecivolts=o.data.acInputDeciamps=o.data.acOutputDeciamps=o.data.acOutputDecihertz=1;
-    o.data.batteryVoltageCentivolts=1000;
-    o.data.batteryCurrentDeciamps=20;
-    o.data.packVoltageCentivolts=1000;
-    o.data.packCurrentDeciamps=20;
+    o.data.acInputVoltageV=o.data.acInputCurrentA=o.data.acOutputCurrentA=o.data.acOutputFrequencyHz=1;
+    o.data.batteryVoltageV=10.0f;
+    o.data.batteryCurrentA=2.0f;
+    o.data.packVoltageV=10.0f;
+    o.data.packCurrentA=2.0f;
     o.data.packSoc=95;
     o.data.packSoh=100;
     o.data.packTemperatureRaw=62;

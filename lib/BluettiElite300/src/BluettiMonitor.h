@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <utility>
+#include <cstring>
 
 /// @brief Measurement identifiers for onChange(); see the convenience methods for units.
 enum class BluettiMeasurementType : uint8_t {
@@ -38,6 +39,20 @@ inline MonitoredValue optionalWord(uint16_t word) {
     return {BluettiElite300Telemetry::hasReading(word), word};
 }
 /**
+ * @brief Compare finite engineering-unit readings without truncating fractions.
+ * @param value Float or double value; NaN represents unavailable.
+ * @return Availability and exact bit key (positive and negative zero are equivalent).
+ */
+template<class Real>
+inline MonitoredValue optionalReal(Real value) {
+    if (!BluettiElite300Telemetry::hasReading(value)) return {false,0};
+    if (value==0) return {true,0};
+    int64_t key=0;
+    static_assert(sizeof(value)<=sizeof(key),"Unsupported floating-point size");
+    std::memcpy(&key,&value,sizeof(value));
+    return {true,key};
+}
+/**
  * @brief Build the exact comparison key for a particular telemetry field.
  * @param d Published snapshot.
  * @param type Measurement identifier.
@@ -49,13 +64,13 @@ inline MonitoredValue measurementValue(const BluettiElite300Telemetry& d, Measur
     if (!d.valid) return {false,0};
     switch(type) {
     case M::Soc: return {true,d.soc};
-    case M::AcInput: return {true,d.acInputW};
-    case M::DcInput: return {true,d.dcInputW};
-    case M::AcOutput: return {true,d.acOutputW};
-    case M::DcOutput: return {true,d.dcOutputW};
+    case M::AcInput: return optionalReal(d.acInputW);
+    case M::DcInput: return optionalReal(d.dcInputW);
+    case M::AcOutput: return optionalReal(d.acOutputW);
+    case M::DcOutput: return optionalReal(d.dcOutputW);
     case M::AcOutputEnabled: return {true,d.acOn};
     case M::DcOutputEnabled: return {true,d.dcOn};
-    case M::PowerBalance: return {true,d.netPowerW()};
+    case M::PowerBalance: return optionalReal(d.netPowerW());
     case M::PowerFlow: return {d.flow!=Flow::Unknown,static_cast<int64_t>(d.flow)};
     case M::TimeToFull: return optionalWord(d.timeToFullMin);
     case M::TimeToEmpty: return optionalWord(d.timeToEmptyMin);
@@ -66,33 +81,32 @@ inline MonitoredValue measurementValue(const BluettiElite300Telemetry& d, Measur
             (static_cast<int64_t>(d.flow)<<16)|minutes};
     }
     case M::GridConnected: return {d.gridStatusKnown(),d.gridConnected()};
-    case M::AcInputVoltage: return optionalWord(d.acInputDecivolts);
-    case M::AcInputCurrent: return optionalWord(d.acInputDeciamps);
-    case M::AcOutputVoltage: return optionalWord(d.acOutputDecivolts);
-    case M::AcOutputCurrent: return optionalWord(d.acOutputDeciamps);
-    case M::AcOutputFrequency: return optionalWord(d.acOutputDecihertz);
-    case M::BatteryVoltage: return optionalWord(d.batteryVoltageCentivolts);
-    case M::BatteryCurrent: return optionalWord(d.batteryCurrentDeciamps);
-    case M::BatteryPower: {
-        int32_t mw=0;
-        const bool known=d.batteryPowerMilliW(mw);
-        return {known,mw};
-    }
-    case M::PackVoltage: return optionalWord(d.packVoltageCentivolts);
-    case M::PackCurrent: return optionalWord(d.packCurrentDeciamps);
+    case M::AcInputVoltage: return optionalReal(d.acInputVoltageV);
+    case M::AcInputCurrent: return optionalReal(d.acInputCurrentA);
+    case M::AcOutputVoltage: return optionalReal(d.acOutputVoltageV);
+    case M::AcOutputCurrent: return optionalReal(d.acOutputCurrentA);
+    case M::AcOutputFrequency: return optionalReal(d.acOutputFrequencyHz);
+    case M::BatteryVoltage: return optionalReal(d.batteryVoltageV);
+    case M::BatteryCurrent: return optionalReal(d.batteryCurrentA);
+    case M::BatteryPower: return optionalReal(d.batteryPowerW());
+    case M::PackVoltage: return optionalReal(d.packVoltageV);
+    case M::PackCurrent: return optionalReal(d.packCurrentA);
     case M::PackFlow: return {d.packFlow!=Flow::Unknown,static_cast<int64_t>(d.packFlow)};
     case M::PackSoc: return optionalWord(d.packSoc);
     case M::PackSoh: return optionalWord(d.packSoh);
     case M::PackTemperatureRaw: return optionalWord(d.packTemperatureRaw);
     case M::CellGroups:
-        // Pack three unsigned 16-bit words losslessly; any changed group triggers.
-        return {d.cellGroupsKnown(), (int64_t(d.cellGroupMillivolts[0])<<32) |
-            (int64_t(d.cellGroupMillivolts[1])<<16) | d.cellGroupMillivolts[2]};
+        // Recover the three original millivolt ticks from engineering units.
+        // Every supported 1 mV register step is distinct in float.
+        if (!d.cellGroupsKnown()) return {false,0};
+        return {true, (int64_t(std::lround(d.cellGroupVoltagesV[0]*1000.0f))<<32) |
+            (int64_t(std::lround(d.cellGroupVoltagesV[1]*1000.0f))<<16) |
+            std::lround(d.cellGroupVoltagesV[2]*1000.0f)};
     case M::CellTemperatureRaw: return optionalWord(d.cellTemperatureBytesRaw);
-    case M::DcOutputEnergy: return {d.energyValid,d.dcOutputEnergyTenthsKWh};
-    case M::AcOutputEnergy: return {d.energyValid,d.acOutputEnergyTenthsKWh};
-    case M::DcChargeEnergy: return {d.energyValid,d.dcChargeEnergyTenthsKWh};
-    case M::AcChargeEnergy: return {d.energyValid,d.acChargeEnergyTenthsKWh};
+    case M::DcOutputEnergy: return d.energyValid ? optionalReal(d.dcOutputEnergyKWh) : MonitoredValue{false,0};
+    case M::AcOutputEnergy: return d.energyValid ? optionalReal(d.acOutputEnergyKWh) : MonitoredValue{false,0};
+    case M::DcChargeEnergy: return d.energyValid ? optionalReal(d.dcChargeEnergyKWh) : MonitoredValue{false,0};
+    case M::AcChargeEnergy: return d.energyValid ? optionalReal(d.acChargeEnergyKWh) : MonitoredValue{false,0};
     case M::PackTemperature:
         return {BluettiElite300Telemetry::hasTemperature(d.packTemperatureC),d.packTemperatureC};
     case M::SensorTemperatures: {

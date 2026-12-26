@@ -4,10 +4,12 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include <cmath>
+#include <type_traits>
 
 /**
  * @brief Hardware-independent telemetry snapshot.
- * @details Core fields require valid == true. Optional unsigned words use
+ * @details Core fields require valid == true. Optional floating-point readings use NaN; optional unsigned words use
  * NoReading; signed temperature estimates use NoTemperature. Zero is a valid
  * reading. Energy and raw register blocks have independent validity flags.
  */
@@ -35,10 +37,10 @@ struct BluettiElite300Telemetry {
 
     // Core readings (required for a valid snapshot).
     uint16_t soc = 0; ///< System state of charge (%), register 102.
-    uint16_t dcInputW = 0; ///< DC/PV input power (W), register 144.
-    uint16_t acInputW = 0; ///< AC input power (W), register 146.
-    uint16_t dcOutputW = 0; ///< DC output power (W), register 140.
-    uint16_t acOutputW = 0; ///< AC output power (W), register 142.
+    float dcInputW = 0; ///< DC/PV input power (W), register 144.
+    float acInputW = 0; ///< AC input power (W), register 146.
+    float dcOutputW = 0; ///< DC output power (W), register 140.
+    float acOutputW = 0; ///< AC output power (W), register 142.
     bool acOn = false; ///< AC output enable state, register 2011.
     bool dcOn = false; ///< DC output enable state, register 2012.
     uint32_t updatedMs = 0; ///< Publication timestamp from millis(), in milliseconds.
@@ -48,34 +50,34 @@ struct BluettiElite300Telemetry {
     Flow flow = Flow::Unknown; ///< System power-flow direction, register 103.
     uint16_t timeToFullMin = NoReading; ///< Reported charging time (minutes), register 104.
     uint16_t timeToEmptyMin = NoReading; ///< Reported discharging time (minutes), register 105.
-    uint16_t acInputDecivolts = NoReading; ///< AC input voltage (0.1 V), register 1314.
-    uint16_t acInputDeciamps = NoReading; ///< AC input current (0.1 A), register 1315.
-    uint16_t acOutputDecivolts = NoReading; ///< AC output voltage (0.1 V), register 1431.
-    uint16_t acOutputDeciamps = NoReading; ///< AC output current (0.1 A), register 1432.
-    uint16_t acOutputDecihertz = NoReading; ///< AC output frequency (0.1 Hz), register 1500.
+    float acInputVoltageV = NAN; ///< AC input voltage (V), register 1314.
+    float acInputCurrentA = NAN; ///< AC input current (A), register 1315.
+    float acOutputVoltageV = NAN; ///< AC output voltage (V), register 1431.
+    float acOutputCurrentA = NAN; ///< AC output current (A), register 1432.
+    float acOutputFrequencyHz = NAN; ///< AC output frequency (Hz), register 1500.
     uint16_t acStatus = NoReading; ///< Register 161: bit 0 AC output active; bit 1 grid input present.
 
     // Battery summary: correlated with idle, AC load and grid-charging captures.
-    uint16_t batteryVoltageCentivolts = NoReading; ///< System battery voltage (0.01 V), register 100.
-    uint16_t batteryCurrentDeciamps = NoReading; ///< System battery current magnitude (0.1 A), register 101.
-    uint16_t packVoltageCentivolts = NoReading; ///< Pack voltage (0.01 V), register 6003.
-    uint16_t packCurrentDeciamps = NoReading; ///< Pack current magnitude (0.1 A), register 6004.
+    float batteryVoltageV = NAN; ///< System battery voltage (V), register 100.
+    float batteryCurrentA = NAN; ///< System battery current magnitude (A), register 101.
+    float packVoltageV = NAN; ///< Pack voltage (V), register 6003.
+    float packCurrentA = NAN; ///< Pack current magnitude (A), register 6004.
     Flow packFlow = Flow::Unknown; ///< Pack operating direction, register 6009.
     uint16_t packSoc = NoReading; ///< Pack state of charge (%), register 6005.
     uint16_t packSoh = NoReading; ///< Provisional state of health (%), register 6006.
     uint16_t packTemperatureRaw = NoReading; ///< Raw pack temperature word, register 6007.
     int16_t packTemperatureC = NoTemperature; ///< Provisional signed pack temperature (degrees Celsius).
     int16_t sensorTemperatureC[2]{NoTemperature,NoTemperature}; ///< Two provisional signed sensor temperatures (degrees Celsius), register 6305 high/low byte.
-    uint16_t cellGroupMillivolts[3]{NoReading,NoReading,NoReading}; ///< Three cell-group voltages (mV), registers 6302–6304.
+    float cellGroupVoltagesV[3]{NAN,NAN,NAN}; ///< Three cell-group voltages (V), registers 6302–6304.
     uint16_t cellTemperatureBytesRaw = NoReading; ///< Unscaled temperature sensor bytes packed into register 6305.
 
     // V2 energy-counter mappings are provisional for EL300.
     // Two 16-bit words, low word first, units of 0.1 kWh.
     bool energyValid = false; ///< True if all four provisional lifetime energy counters are valid.
-    uint32_t dcOutputEnergyTenthsKWh = 0; ///< Provisional lifetime DC output energy (0.1 kWh).
-    uint32_t acOutputEnergyTenthsKWh = 0; ///< Provisional lifetime AC output energy (0.1 kWh).
-    uint32_t dcChargeEnergyTenthsKWh = 0; ///< Provisional lifetime DC/PV charging energy (0.1 kWh).
-    uint32_t acChargeEnergyTenthsKWh = 0; ///< Provisional lifetime AC charging energy (0.1 kWh).
+    double dcOutputEnergyKWh = NAN; ///< Provisional lifetime DC output energy (kWh).
+    double acOutputEnergyKWh = NAN; ///< Provisional lifetime AC output energy (kWh).
+    double dcChargeEnergyKWh = NAN; ///< Provisional lifetime DC/PV charging energy (kWh).
+    double acChargeEnergyKWh = NAN; ///< Provisional lifetime AC charging energy (kWh).
 
     // Home, pack and sub-pack are sampled each poll; DC input/fault diagnostics
     // rotate only when explicitly enabled. Undecoded words remain raw.
@@ -90,8 +92,8 @@ struct BluettiElite300Telemetry {
      * @return Signed watts; positive indicates net input.
      * @note This is not measured battery power; conversion losses are not included.
      */
-    int32_t netPowerW() const {
-        return int32_t(dcInputW) + acInputW - dcOutputW - acOutputW;
+    float netPowerW() const {
+        return dcInputW + acInputW - dcOutputW - acOutputW;
     }
     /**
      * @brief Check whether the AC status word is recognised.
@@ -118,7 +120,20 @@ struct BluettiElite300Telemetry {
      * @param word Raw or scaled unsigned field.
      * @return True unless word equals NoReading.
      */
-    static bool hasReading(uint16_t word) { return word != NoReading; }
+    template<class Integer, typename std::enable_if<std::is_integral<Integer>::value, int>::type = 0>
+    static bool hasReading(Integer word) { return word != NoReading; }
+    /** @brief Check whether a floating-point measurement is finite (not NaN or infinity). */
+    static bool hasReading(float value) { return std::isfinite(value); }
+    /** @brief Check whether a floating-point energy measurement is available. */
+    static bool hasReading(double value) { return std::isfinite(value); }
+    /** @brief Convert a register word to engineering units, preserving unavailability.
+     * @param word Original unsigned register.
+     * @param divisor Register units per engineering unit.
+     * @return Scaled float, or NaN for NoReading.
+     */
+    static float scaledReading(uint16_t word, float divisor) {
+        return hasReading(word) ? float(word)/divisor : NAN;
+    }
     /**
      * @brief Test availability of a signed temperature estimate.
      * @param value Signed Celsius value or NoTemperature.
@@ -155,11 +170,11 @@ struct BluettiElite300Telemetry {
     void decodeHome(const uint16_t (&words)[10]) {
         // This 9.6 V nominal pack reads around 10 V. Reject zero or implausible
         // placeholders before presenting a battery voltage/current.
-        batteryVoltageCentivolts=NoReading;
-        batteryCurrentDeciamps=NoReading;
+        batteryVoltageV=NAN;
+        batteryCurrentA=NAN;
         if (words[0]>=500 && words[0]<=1500) {
-            batteryVoltageCentivolts=words[0];
-            if (words[1]<=10000) batteryCurrentDeciamps=words[1];
+            batteryVoltageV=scaledReading(words[0],100.0f);
+            if (words[1]<=10000) batteryCurrentA=scaledReading(words[1],10.0f);
         }
         const uint16_t times[3]={words[3],words[4],words[5]};
         decodeTime(times);
@@ -170,18 +185,19 @@ struct BluettiElite300Telemetry {
      * @note An implausible pack voltage clears all decoded pack fields.
      */
     void decodePack(const uint16_t (&words)[13]) {
-        packVoltageCentivolts=packCurrentDeciamps=packSoc=packSoh=packTemperatureRaw=NoReading;
+        packVoltageV=packCurrentA=NAN;
+        packSoc=packSoh=packTemperatureRaw=NoReading;
         packFlow=Flow::Unknown;
         packTemperatureC=NoTemperature;
         if (words[3]<500 || words[3]>1500) return;
-        packVoltageCentivolts=words[3];
+        packVoltageV=scaledReading(words[3],100.0f);
         if (words[5]<=100) packSoc=words[5];
         if (words[6]<=100) packSoh=words[6];
         packTemperatureRaw=words[7];
         packTemperatureC=decodeTemperatureC(packTemperatureRaw);
         // The hardware captures show positive current in both directions.
         // 6009 independently reports the same flow enum as the home block.
-        if (words[4]<=10000) packCurrentDeciamps=words[4];
+        if (words[4]<=10000) packCurrentA=scaledReading(words[4],10.0f);
         if (words[9]<=2) packFlow=static_cast<Flow>(words[9]);
     }
     /**
@@ -190,13 +206,13 @@ struct BluettiElite300Telemetry {
      * @note Requires three plausible cell-group voltages; sensor decoding additionally requires 6301 == 2.
      */
     void decodeSubPack(const uint16_t (&words)[16]) {
-        for(size_t i=0;i<3;++i) cellGroupMillivolts[i]=NoReading;
+        for(size_t i=0;i<3;++i) cellGroupVoltagesV[i]=NAN;
         cellTemperatureBytesRaw=NoReading;
         sensorTemperatureC[0]=sensorTemperatureC[1]=NoTemperature;
         if (words[0]!=3) return;
         for (size_t i=0;i<3;++i)
             if (words[2+i]<1000 || words[2+i]>5000) return;
-        for (size_t i=0;i<3;++i) cellGroupMillivolts[i]=words[2+i];
+        for (size_t i=0;i<3;++i) cellGroupVoltagesV[i]=scaledReading(words[2+i],1000.0f);
         cellTemperatureBytesRaw=words[5];
         // Count at 6301 must report two sensors for this layout.
         if (words[1]==2) {
@@ -206,28 +222,24 @@ struct BluettiElite300Telemetry {
     }
     /**
      * @brief Check that all three group voltages are available.
-     * @return True if all three millivolt values are valid.
+     * @return True if all three voltage values are valid.
      */
     bool cellGroupsKnown() const {
-        return hasReading(cellGroupMillivolts[0]) &&
-            hasReading(cellGroupMillivolts[1]) && hasReading(cellGroupMillivolts[2]);
+        return hasReading(cellGroupVoltagesV[0]) &&
+            hasReading(cellGroupVoltagesV[1]) && hasReading(cellGroupVoltagesV[2]);
     }
     // Estimated battery power from measured voltage and current magnitude.
     // Positive = charging, negative = discharging; idle direction is ambiguous.
     /**
      * @brief Estimate signed battery power from voltage and current magnitude.
-     * @param out Signed output in milliwatts; positive charging, negative discharging.
-     * @return True if both readings and direction are known and the product fits int32_t; false otherwise.
-     * @note On failure, out remains unchanged. Idle direction is ambiguous.
+     * @return Signed watts: positive charging, negative discharging; NaN if unavailable.
+     * @note Idle direction is ambiguous.
      */
-    bool batteryPowerMilliW(int32_t& out) const {
-        if (!hasReading(batteryVoltageCentivolts) || !hasReading(batteryCurrentDeciamps) ||
-            flow==Flow::Unknown || flow==Flow::Idle) return false;
-        const int64_t product=int64_t(batteryVoltageCentivolts)*batteryCurrentDeciamps;
-        if(product>INT32_MAX) return false;
-        const int32_t magnitude=int32_t(product);
-        out=flow==Flow::Charging ? magnitude : -magnitude;
-        return true;
+    float batteryPowerW() const {
+        if (!hasReading(batteryVoltageV) || !hasReading(batteryCurrentA) ||
+            flow==Flow::Unknown || flow==Flow::Idle) return NAN;
+        const float magnitude=batteryVoltageV*batteryCurrentA;
+        return flow==Flow::Charging ? magnitude : -magnitude;
     }
     /**
      * @brief Combine two 16-bit words in low-word-first register order.
@@ -244,14 +256,16 @@ struct BluettiElite300Telemetry {
      * @note Energy counters use 0.1 kWh and are invalid if any equals 0xFFFFFFFF.
      */
     void decodeEnergyAndStatus(const uint16_t (&words)[12]) {
-        dcOutputEnergyTenthsKWh = lowWordFirst(words[0], words[1]);
-        acOutputEnergyTenthsKWh = lowWordFirst(words[2], words[3]);
-        dcChargeEnergyTenthsKWh = lowWordFirst(words[4], words[5]);
-        acChargeEnergyTenthsKWh = lowWordFirst(words[6], words[7]);
-        energyValid = dcOutputEnergyTenthsKWh != 0xffffffffu &&
-            acOutputEnergyTenthsKWh != 0xffffffffu &&
-            dcChargeEnergyTenthsKWh != 0xffffffffu &&
-            acChargeEnergyTenthsKWh != 0xffffffffu;
+        const uint32_t dcOut=lowWordFirst(words[0], words[1]);
+        const uint32_t acOut=lowWordFirst(words[2], words[3]);
+        const uint32_t dcIn=lowWordFirst(words[4], words[5]);
+        const uint32_t acIn=lowWordFirst(words[6], words[7]);
+        energyValid=dcOut!=0xffffffffu && acOut!=0xffffffffu &&
+            dcIn!=0xffffffffu && acIn!=0xffffffffu;
+        dcOutputEnergyKWh=energyValid ? dcOut/10.0 : NAN;
+        acOutputEnergyKWh=energyValid ? acOut/10.0 : NAN;
+        dcChargeEnergyKWh=energyValid ? dcIn/10.0 : NAN;
+        acChargeEnergyKWh=energyValid ? acIn/10.0 : NAN;
         acStatus = words[11] <= 3 ? words[11] : uint16_t(NoReading);
     }
 };

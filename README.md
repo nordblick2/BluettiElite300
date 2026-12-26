@@ -69,7 +69,7 @@ Pack current (magnitude): 13.0 A
 Pack flow: discharging
 Pack SOC: 86 %
 Pack SOH (provisional): 100 %
-Cell groups: 3317 / 3317 / 3316 mV
+Cell groups: 3.317 / 3.317 / 3.316 V
 Pack temperature (provisional): 21 C
 Temperature sensor 1 (provisional): 21 C
 Temperature sensor 2 (provisional): 20 C
@@ -101,8 +101,8 @@ void loop() {
     if (bluetti.update()) {
         auto d = bluetti.data();
         printf("SOC: %u %%\n", unsigned(d.soc));
-        if (d.hasReading(d.acOutputDecivolts)) {
-            printf("AC output: %.1f V\n", d.acOutputDecivolts / 10.0);
+        if (d.hasReading(d.acOutputVoltageV)) {
+            printf("AC output: %.1f V\n", d.acOutputVoltageV);
         }
         if (d.hasReading(d.remainingMinutes())) {
             printf("Remaining: %u min\n", unsigned(d.remainingMinutes()));
@@ -117,9 +117,11 @@ void loop() {
 
 - `data()` returns a snapshot by value. `fresh()` checks its validity, age,
   and connection status. `update()` returns true only for a new core snapshot.
-- Extended scalar readings use `Telemetry::NoReading` (0xFFFF), not zero, when
-  unavailable. Use `hasReading()` before converting them. A zero value can be
-  a valid reading. The flow enum has an explicit `Unknown` state.
+- Electrical readings are exposed directly in V, A, W and Hz as `float`;
+  energy counters are `double` in kWh. No manual scaling is needed.
+  Unavailable floating-point readings are NaN; optional integer words use
+  `Telemetry::NoReading` (0xFFFF). Use `hasReading()` before using optional
+  readings; zero is a valid value. The flow enum has an explicit `Unknown` state.
 - Extended energy values are provisional; only use them when `energyValid`
   is true. Diagnostic blocks have independent `valid` flags.
 - `readRegisters(address, count, buffer)` reads up to 60 contiguous holding
@@ -141,8 +143,8 @@ Function pointers, lambdas (including captured state) and compatible
 ```cpp
 void onAcOutputChanged(BluettiElite300& device) {
     const auto d = device.data();
-    printf("AC output: %u W (SOC %u %%)\n",
-           unsigned(d.acOutputW), unsigned(d.soc));
+    printf("AC output: %.0f W (SOC %u %%)\n",
+           double(d.acOutputW), unsigned(d.soc));
 }
 
 // Register before or after begin().
@@ -176,8 +178,8 @@ do not initiate additional BLE traffic and do not require another task.
   value or a change between available and unavailable in a successful
   snapshot. The first unavailable value is ignored. No calls are made for
   failed polls or changes in timestamp alone.
-- Notifications compare the exact stored integer/enum values (no deadband).
-  `CellGroups` compares all three millivolt values; `RemainingTime`
+- Notifications compare the available engineering-unit values without a deadband.
+  `CellGroups` compares all three voltages at the original 1 mV resolution; `RemainingTime`
   includes charging/discharging direction as well as minutes.
 - All callbacks run synchronously, in measurement-enum order, on the
   calling task, after the complete successful snapshot is published and
@@ -194,51 +196,60 @@ do not initiate additional BLE traffic and do not require another task.
   Temperature callbacks report changes to the signed Celsius estimate
   (including availability); the original raw callback types remain available.
 
-| Group | `MeasurementType` (suffix of `onChange...`) | `data()` field / accessor | C++ value type | Unit / scale |
+| Group | `MeasurementType` (suffix of `onChange...`) | `data()` field / accessor | C++ value type | Unit |
 |---|---|---|---|---|
 | Core | `Soc` | `soc` | `uint16_t` | % |
-|  | `AcInput` | `acInputW` | `uint16_t` | W |
-|  | `DcInput` | `dcInputW` | `uint16_t` | W |
-|  | `AcOutput` | `acOutputW` | `uint16_t` | W |
-|  | `DcOutput` | `dcOutputW` | `uint16_t` | W |
+|  | `AcInput` | `acInputW` | `float` | W |
+|  | `DcInput` | `dcInputW` | `float` | W |
+|  | `AcOutput` | `acOutputW` | `float` | W |
+|  | `DcOutput` | `dcOutputW` | `float` | W |
 |  | `AcOutputEnabled` | `acOn` | `bool` | — |
 |  | `DcOutputEnabled` | `dcOn` | `bool` | — |
-|  | `PowerBalance` | `netPowerW()` | `int32_t` | W (signed) |
+|  | `PowerBalance` | `netPowerW()` | `float` | W (signed) |
 | State and time | `PowerFlow` | `flow` | `Telemetry::Flow` | — |
 |  | `TimeToFull` | `timeToFullMin` | `uint16_t` | min |
 |  | `TimeToEmpty` | `timeToEmptyMin` | `uint16_t` | min |
 |  | `RemainingTime` | `remainingMinutes()` | `uint16_t` | min |
 |  | `GridConnected` | `gridConnected()` | `bool` | — |
-| AC measurements | `AcInputVoltage` | `acInputDecivolts` | `uint16_t` | 0.1 V |
-|  | `AcInputCurrent` | `acInputDeciamps` | `uint16_t` | 0.1 A |
-|  | `AcOutputVoltage` | `acOutputDecivolts` | `uint16_t` | 0.1 V |
-|  | `AcOutputCurrent` | `acOutputDeciamps` | `uint16_t` | 0.1 A |
-|  | `AcOutputFrequency` | `acOutputDecihertz` | `uint16_t` | 0.1 Hz |
-| Battery and pack | `BatteryVoltage` | `batteryVoltageCentivolts` | `uint16_t` | 0.01 V |
-|  | `BatteryCurrent` | `batteryCurrentDeciamps` | `uint16_t` | 0.1 A (magnitude) |
-|  | `BatteryPower` | `batteryPowerMilliW(out)` | `int32_t` | mW (signed estimate) |
-|  | `PackVoltage` | `packVoltageCentivolts` | `uint16_t` | 0.01 V |
-|  | `PackCurrent` | `packCurrentDeciamps` | `uint16_t` | 0.1 A (magnitude) |
+| AC measurements | `AcInputVoltage` | `acInputVoltageV` | `float` | V |
+|  | `AcInputCurrent` | `acInputCurrentA` | `float` | A |
+|  | `AcOutputVoltage` | `acOutputVoltageV` | `float` | V |
+|  | `AcOutputCurrent` | `acOutputCurrentA` | `float` | A |
+|  | `AcOutputFrequency` | `acOutputFrequencyHz` | `float` | Hz |
+| Battery and pack | `BatteryVoltage` | `batteryVoltageV` | `float` | V |
+|  | `BatteryCurrent` | `batteryCurrentA` | `float` | A (magnitude) |
+|  | `BatteryPower` | `batteryPowerW()` | `float` | W (signed estimate) |
+|  | `PackVoltage` | `packVoltageV` | `float` | V |
+|  | `PackCurrent` | `packCurrentA` | `float` | A (magnitude) |
 |  | `PackFlow` | `packFlow` | `Telemetry::Flow` | — |
 |  | `PackSoc` | `packSoc` | `uint16_t` | % |
 |  | `PackSoh` | `packSoh` | `uint16_t` | % (provisional) |
-| Cell groups and temperature | `CellGroups` | `cellGroupMillivolts` | `uint16_t[3]` | mV |
+| Cell groups and temperature | `CellGroups` | `cellGroupVoltagesV` | `float[3]` | V |
 |  | `PackTemperature` | `packTemperatureC` | `int16_t` | °C (provisional) |
 |  | `SensorTemperatures` | `sensorTemperatureC` | `int16_t[2]` | °C (provisional) |
 |  | `PackTemperatureRaw` | `packTemperatureRaw` | `uint16_t` | raw word |
 |  | `CellTemperatureRaw` | `cellTemperatureBytesRaw` | `uint16_t` | two packed raw bytes |
-| Energy (provisional map) | `DcOutputEnergy` | `dcOutputEnergyTenthsKWh` | `uint32_t` | 0.1 kWh |
-|  | `AcOutputEnergy` | `acOutputEnergyTenthsKWh` | `uint32_t` | 0.1 kWh |
-|  | `DcChargeEnergy` | `dcChargeEnergyTenthsKWh` | `uint32_t` | 0.1 kWh |
-|  | `AcChargeEnergy` | `acChargeEnergyTenthsKWh` | `uint32_t` | 0.1 kWh |
+| Energy (provisional map) | `DcOutputEnergy` | `dcOutputEnergyKWh` | `double` | kWh |
+|  | `AcOutputEnergy` | `acOutputEnergyKWh` | `double` | kWh |
+|  | `DcChargeEnergy` | `dcChargeEnergyKWh` | `double` | kWh |
+|  | `AcChargeEnergy` | `acChargeEnergyKWh` | `double` | kWh |
 
-Types and scales refer to the stored values in `BluettiElite300::Telemetry`,
-not the callback signature. For scaled integers, multiply by the listed scale
-(e.g. `acInputDeciamps / 10.0f` gives amperes as a `float`). Check the
-availability flags and sentinels described above before converting optional
-readings. For `BatteryPower`,
-`batteryPowerMilliW(out)` returns a `bool` availability flag and writes the
-signed `int32_t` value in milliwatts to `out`. A dash means no physical unit.
+Types and units refer to the public snapshot values, not the callback
+signature. `batteryPowerW()` returns signed watts or NaN. A dash means no
+physical unit. Floating-point electrical readings are automatically scaled
+from their integer registers; energy uses double precision to preserve the
+full 32-bit counter's 0.1 kWh resolution.
+
+**Migration from the integer-scaled API (v0.2.0):** field names now use
+engineering-unit suffixes (`V`, `A`, `W`, `Hz`, `KWh`). For example,
+replace the old AC input voltage field and division by ten with
+`d.acInputVoltageV`. Use `d.batteryPowerW()` instead of the former
+milliwatt output-parameter helper, and `d.cellGroupVoltagesV[i]` instead of
+the millivolt array. Remove manual scaling from existing code and check
+optional readings using `hasReading()` (not a comparison with `NoReading`
+for floating-point values). MeasurementType names and callback signatures
+are unchanged. Power fields and `netPowerW()` now return float; use
+`printf("%.0f W", double(d.acOutputW))` rather than an integer format.
 
 `AcOutput` refers to power in watts; `AcOutputEnabled` refers to the
 on/off state. Current callbacks monitor the magnitude; subscribe to
@@ -290,26 +301,26 @@ backoff); a failing optional block is not probed again until `begin()`.
 An unavailable optional field does not substitute zero or old data for a new
 reading. Other optional and core reads remain enabled.
 
-| Register(s) | Field | C++ value type | Units / evidence |
+| Register(s) | Field | Public C++ value type | Register scale / evidence |
 |---|---|---|---|
 | 102 | State of charge | `uint16_t` | % |
-| 140, 142, 144, 146 | DC out, AC out, DC/PV in, AC in | `uint16_t` each | W |
+| 140, 142, 144, 146 | DC out, AC out, DC/PV in, AC in | `float` each | W |
 | 2011, 2012 | AC/DC output enable | `bool` each | Boolean (read only) |
 | 110–115 | Model identity | `uint16_t[6]` (raw; not a telemetry field) | EL300, checked at connection |
 | 103 | Power-flow direction | `Telemetry::Flow` | 0 idle, 1 charging, 2 discharging; EL300 community tests |
 | 104, 105 | Time to full / empty | `uint16_t` each | Minutes; direction-specific assignments from the V2 map, verify both on your unit |
 | 161 | AC status | `uint16_t` (bitmask) | Bit 0 AC output active; bit 1 grid input present; EL300 community tests |
-| 1314, 1315 | AC input voltage, current | `uint16_t` each | 0.1 V, 0.1 A |
-| 1431, 1432 | AC output voltage, current | `uint16_t` each | 0.1 V, 0.1 A |
-| 1500 | AC output frequency | `uint16_t` | 0.1 Hz; verified at 49.9 Hz on EL300 |
-| 100, 101 | Battery voltage and current magnitude | `uint16_t` each | 0.01 V, 0.1 A; correlated with EL300 load and grid-charging captures |
-| 6003, 6005 | Pack voltage and SOC | `uint16_t` each | 0.01 V, %; correlated with system readings |
-| 6004 | Pack current magnitude | `uint16_t` | 0.1 A; matched home register 101 in load and charging tests, with minor sequential-read drift |
+| 1314, 1315 | AC input voltage, current | `float` each | 0.1 V, 0.1 A |
+| 1431, 1432 | AC output voltage, current | `float` each | 0.1 V, 0.1 A |
+| 1500 | AC output frequency | `float` | 0.1 Hz; verified at 49.9 Hz on EL300 |
+| 100, 101 | Battery voltage and current magnitude | `float` each | 0.01 V, 0.1 A; correlated with EL300 load and grid-charging captures |
+| 6003, 6005 | Pack voltage and SOC | `float`, `uint16_t` | 0.01 V, %; correlated with system readings |
+| 6004 | Pack current magnitude | `float` | 0.1 A; matched home register 101 in load and charging tests, with minor sequential-read drift |
 | 6009 | Pack flow | `Telemetry::Flow` | 0 idle, 1 charging, 2 discharging; matched home register 103 |
 | 6006 | Pack SOH | `uint16_t` | Probable %, not independently verified |
-| 6302–6304 | Three cell-group voltages | `uint16_t[3]` | mV; sum agrees with pack voltage under load and charge |
+| 6302–6304 | Three cell-group voltages | `float[3]` | mV; sum agrees with pack voltage under load and charge |
 | 6007, 6305 | Pack temperature and two sensor bytes | `int16_t`, `int16_t[2]` (decoded); `uint16_t` each (raw) | Provisional Celsius: raw minus 40; raw values retained |
-| 150–157 | Lifetime energy counters | `uint32_t` each | Low word first, 0.1 kWh; provisional V2 map |
+| 150–157 | Lifetime energy counters | `double` each | Low word first, 0.1 kWh; provisional V2 map |
 
 Power and AC voltage/current assignments agree with the community
 reference and the owner's grid-charge/AC-load captures. The 104/105 time
@@ -323,8 +334,8 @@ The owner's EL300 reported 9.95 V / 8.0 A in the home summary under a
 roughly 47 W AC load and 10.04 V / 74.5 A while charging at 882 W
 AC input, with about 60 W of AC output. Register 101 is a positive
 current magnitude in both captures. Register 103 supplies direction.
-The `batteryPowerMilliW(out)` helper estimates signed battery power from
-these readings (positive charging, negative discharging), returning false
+The `batteryPowerW()` helper estimates signed battery power in watts from
+these readings (positive charging, negative discharging), returning NaN
 for idle or unknown direction. It is not a directly reported power register.
 
 Three cell-group voltages are read from 6302–6304 only when 6300 reports

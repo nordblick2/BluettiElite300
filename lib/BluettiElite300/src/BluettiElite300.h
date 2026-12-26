@@ -267,70 +267,70 @@ public:
      */
     bool onChangeGridConnected(ChangeCallback cb) { return onChange(MeasurementType::GridConnected,std::move(cb)); }
     /**
-     * @brief Monitor AC input voltage (0.1 V).
+     * @brief Monitor AC input voltage (V).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeAcInputVoltage(ChangeCallback cb) { return onChange(MeasurementType::AcInputVoltage,std::move(cb)); }
     /**
-     * @brief Monitor AC input current (0.1 A).
+     * @brief Monitor AC input current (A).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeAcInputCurrent(ChangeCallback cb) { return onChange(MeasurementType::AcInputCurrent,std::move(cb)); }
     /**
-     * @brief Monitor AC output voltage (0.1 V).
+     * @brief Monitor AC output voltage (V).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeAcOutputVoltage(ChangeCallback cb) { return onChange(MeasurementType::AcOutputVoltage,std::move(cb)); }
     /**
-     * @brief Monitor AC output current (0.1 A).
+     * @brief Monitor AC output current (A).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeAcOutputCurrent(ChangeCallback cb) { return onChange(MeasurementType::AcOutputCurrent,std::move(cb)); }
     /**
-     * @brief Monitor AC output frequency (0.1 Hz).
+     * @brief Monitor AC output frequency (Hz).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeAcOutputFrequency(ChangeCallback cb) { return onChange(MeasurementType::AcOutputFrequency,std::move(cb)); }
     /**
-     * @brief Monitor system battery voltage (0.01 V).
+     * @brief Monitor system battery voltage (V).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeBatteryVoltage(ChangeCallback cb) { return onChange(MeasurementType::BatteryVoltage,std::move(cb)); }
     /**
-     * @brief Monitor system battery current magnitude (0.1 A).
+     * @brief Monitor system battery current magnitude (A).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeBatteryCurrent(ChangeCallback cb) { return onChange(MeasurementType::BatteryCurrent,std::move(cb)); }
     /**
-     * @brief Monitor estimated signed battery power (mW).
+     * @brief Monitor estimated signed battery power (W).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeBatteryPower(ChangeCallback cb) { return onChange(MeasurementType::BatteryPower,std::move(cb)); }
     /**
-     * @brief Monitor pack voltage (0.01 V).
+     * @brief Monitor pack voltage (V).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangePackVoltage(ChangeCallback cb) { return onChange(MeasurementType::PackVoltage,std::move(cb)); }
     /**
-     * @brief Monitor pack current magnitude (0.1 A).
+     * @brief Monitor pack current magnitude (A).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
@@ -365,7 +365,7 @@ public:
      */
     bool onChangePackTemperatureRaw(ChangeCallback cb) { return onChange(MeasurementType::PackTemperatureRaw,std::move(cb)); }
     /**
-     * @brief Monitor any of the three cell-group voltages (mV).
+     * @brief Monitor any of the three cell-group voltages (V).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
@@ -379,28 +379,28 @@ public:
      */
     bool onChangeCellTemperatureRaw(ChangeCallback cb) { return onChange(MeasurementType::CellTemperatureRaw,std::move(cb)); }
     /**
-     * @brief Monitor provisional lifetime DC output energy (0.1 kWh).
+     * @brief Monitor provisional lifetime DC output energy (kWh).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeDcOutputEnergy(ChangeCallback cb) { return onChange(MeasurementType::DcOutputEnergy,std::move(cb)); }
     /**
-     * @brief Monitor provisional lifetime AC output energy (0.1 kWh).
+     * @brief Monitor provisional lifetime AC output energy (kWh).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeAcOutputEnergy(ChangeCallback cb) { return onChange(MeasurementType::AcOutputEnergy,std::move(cb)); }
     /**
-     * @brief Monitor provisional lifetime DC/PV charging energy (0.1 kWh).
+     * @brief Monitor provisional lifetime DC/PV charging energy (kWh).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().
      */
     bool onChangeDcChargeEnergy(ChangeCallback cb) { return onChange(MeasurementType::DcChargeEnergy,std::move(cb)); }
     /**
-     * @brief Monitor provisional lifetime AC charging energy (0.1 kWh).
+     * @brief Monitor provisional lifetime AC charging energy (kWh).
      * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
      * @return True if registration succeeds.
      * @note Same notification semantics as onChange().

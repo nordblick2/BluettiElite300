@@ -16,15 +16,9 @@ constexpr uint32_t POLL_INTERVAL_MS = 3000;
 // Enable experimental, read-only register diagnostics in the test application.
 constexpr bool RAW_DIAGNOSTICS = true;
 
-static void printTenths(const char* label, uint16_t value, const char* unit) {
+static void printReading(const char* label, float value, const char* unit, int decimals=1) {
     if (BluettiElite300::Telemetry::hasReading(value))
-        printf("%s: %u.%u %s\n", label, unsigned(value/10), unsigned(value%10), unit);
-    else
-        printf("%s: n/a\n", label);
-}
-static void printHundredths(const char* label, uint16_t value, const char* unit) {
-    if (BluettiElite300::Telemetry::hasReading(value))
-        printf("%s: %u.%02u %s\n", label, unsigned(value/100), unsigned(value%100), unit);
+        printf("%s: %.*f %s\n", label, decimals, double(value), unit);
     else
         printf("%s: n/a\n", label);
 }
@@ -40,9 +34,8 @@ static void printMinutes(const char* label, uint16_t value) {
     else
         printf("%s: n/a\n", label);
 }
-static void printEnergy(const char* label, uint32_t value) {
-    printf("%s (provisional V2 map): %lu.%lu kWh\n",label,
-           (unsigned long)(value/10),(unsigned long)(value%10));
+static void printEnergy(const char* label, double value) {
+    printf("%s (provisional V2 map): %.1f kWh\n",label,value);
 }
 template<size_t N>
 static void printRaw(uint16_t base, const BluettiElite300::Telemetry::RawBlock<N>& block) {
@@ -75,37 +68,37 @@ void loop() {
         printf("\n[%lu ms] Elite 300 (%s)\n",
                (unsigned long)d.updatedMs, bluetti.peerAddress().c_str());
         printf("SOC:           %u %%\n", unsigned(d.soc));
-        printf("AC input:    %u W\n", unsigned(d.acInputW));
-        printf("DC/PV input: %u W\n", unsigned(d.dcInputW));
-        printf("AC output:    %u W (%s)\n", unsigned(d.acOutputW), d.acOn?"ON":"OFF");
-        printf("DC output:    %u W (%s)\n", unsigned(d.dcOutputW), d.dcOn?"ON":"OFF");
-        printf("Power balance: %+ld W\n", long(d.netPowerW()));
+        printf("AC input:    %.0f W\n", double(d.acInputW));
+        printf("DC/PV input: %.0f W\n", double(d.dcInputW));
+        printf("AC output:    %.0f W (%s)\n", double(d.acOutputW), d.acOn?"ON":"OFF");
+        printf("DC output:    %.0f W (%s)\n", double(d.dcOutputW), d.dcOn?"ON":"OFF");
+        printf("Power balance: %+.0f W\n", double(d.netPowerW()));
         using Flow = BluettiElite300::Telemetry::Flow;
         printf("Power flow: %s\n", flowText(d.flow));
         if(d.flow==Flow::Charging) printMinutes("Time to full",d.remainingMinutes());
         else if(d.flow==Flow::Discharging) printMinutes("Time to empty",d.remainingMinutes());
         else printf("Remaining time: n/a (idle or unknown)\n");
         printf("Grid connected: %s\n",d.gridStatusKnown()?(d.gridConnected()?"YES":"NO"):"n/a");
-        printTenths("AC input voltage",d.acInputDecivolts,"V");
-        printTenths("AC input current",d.acInputDeciamps,"A");
-        printTenths("AC output voltage",d.acOutputDecivolts,"V");
-        printTenths("AC output current",d.acOutputDeciamps,"A");
-        printTenths("AC output frequency",d.acOutputDecihertz,"Hz");
-        printHundredths("Battery voltage",d.batteryVoltageCentivolts,"V");
-        printTenths("Battery current (magnitude)",d.batteryCurrentDeciamps,"A");
-        int32_t batteryPowerMw;
-        if(d.batteryPowerMilliW(batteryPowerMw))
-            printf("Estimated battery power: %+.1f W\n", batteryPowerMw/1000.0);
+        printReading("AC input voltage",d.acInputVoltageV,"V");
+        printReading("AC input current",d.acInputCurrentA,"A");
+        printReading("AC output voltage",d.acOutputVoltageV,"V");
+        printReading("AC output current",d.acOutputCurrentA,"A");
+        printReading("AC output frequency",d.acOutputFrequencyHz,"Hz");
+        printReading("Battery voltage",d.batteryVoltageV,"V",2);
+        printReading("Battery current (magnitude)",d.batteryCurrentA,"A");
+        const float batteryPower=d.batteryPowerW();
+        if(d.hasReading(batteryPower))
+            printf("Estimated battery power: %+.1f W\n", double(batteryPower));
         else printf("Estimated battery power: n/a\n");
-        printHundredths("Pack voltage",d.packVoltageCentivolts,"V");
-        printTenths("Pack current (magnitude)",d.packCurrentDeciamps,"A");
+        printReading("Pack voltage",d.packVoltageV,"V",2);
+        printReading("Pack current (magnitude)",d.packCurrentA,"A");
         printf("Pack flow: %s\n",flowText(d.packFlow));
         if(d.hasReading(d.packSoc)) printf("Pack SOC: %u %%\n",unsigned(d.packSoc));
         if(d.hasReading(d.packSoh)) printf("Pack SOH (provisional): %u %%\n",unsigned(d.packSoh));
         if(d.cellGroupsKnown())
-            printf("Cell groups: %u / %u / %u mV\n",
-                   unsigned(d.cellGroupMillivolts[0]),unsigned(d.cellGroupMillivolts[1]),
-                   unsigned(d.cellGroupMillivolts[2]));
+            printf("Cell groups: %.3f / %.3f / %.3f V\n",
+                   double(d.cellGroupVoltagesV[0]),double(d.cellGroupVoltagesV[1]),
+                   double(d.cellGroupVoltagesV[2]));
         else printf("Cell groups: n/a\n");
         if(d.hasTemperature(d.packTemperatureC))
             printf("Pack temperature (provisional): %d C\n",int(d.packTemperatureC));
@@ -121,10 +114,10 @@ void loop() {
             printf("Cell temperature candidates (raw): %u / %u\n",
                    unsigned(d.cellTemperatureBytesRaw>>8),unsigned(d.cellTemperatureBytesRaw&0xff));
         if(d.energyValid) {
-            printEnergy("Lifetime DC output",d.dcOutputEnergyTenthsKWh);
-            printEnergy("Lifetime AC output",d.acOutputEnergyTenthsKWh);
-            printEnergy("Lifetime DC charging",d.dcChargeEnergyTenthsKWh);
-            printEnergy("Lifetime AC charging",d.acChargeEnergyTenthsKWh);
+            printEnergy("Lifetime DC output",d.dcOutputEnergyKWh);
+            printEnergy("Lifetime AC output",d.acOutputEnergyKWh);
+            printEnergy("Lifetime DC charging",d.dcChargeEnergyKWh);
+            printEnergy("Lifetime AC charging",d.acChargeEnergyKWh);
         }
         if(RAW_DIAGNOSTICS) {
             printRaw(100,d.homeRaw);

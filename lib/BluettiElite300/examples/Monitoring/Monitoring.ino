@@ -7,8 +7,8 @@ BluettiElite300 bluetti;
 void acOutputChanged(BluettiElite300& device) {
     // All values are from the same current, successfully published snapshot.
     const auto d=device.data();
-    printf("AC output changed: %u W (SOC %u %%)\n",
-           unsigned(d.acOutputW),unsigned(d.soc));
+    printf("AC output changed: %.0f W (SOC %u %%)\n",
+           double(d.acOutputW),unsigned(d.soc));
 }
 
 void setup() {
@@ -28,8 +28,8 @@ void setup() {
     });
     bluetti.onChangeBatteryVoltage([](BluettiElite300& device) {
         const auto d=device.data();
-        if(d.hasReading(d.batteryVoltageCentivolts))
-            printf("Battery voltage changed: %.2f V\n",d.batteryVoltageCentivolts/100.0);
+        if(d.hasReading(d.batteryVoltageV))
+            printf("Battery voltage changed: %.2f V\n",double(d.batteryVoltageV));
         else
             printf("Battery voltage unavailable\n");
     });

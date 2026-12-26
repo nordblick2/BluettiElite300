@@ -652,14 +652,14 @@ bool BluettiElite300::poll() {
     if(readOptional(1,150,12,energy)) next.decodeEnergyAndStatus(energy);
     if(!connected()) return false;
     if(readOptional(2,1314,2,acIn)) {
-        next.acInputDecivolts=acIn[0]; next.acInputDeciamps=acIn[1];
+        next.acInputVoltageV=Telemetry::scaledReading(acIn[0],10.0f); next.acInputCurrentA=Telemetry::scaledReading(acIn[1],10.0f);
     }
     if(!connected()) return false;
     if(readOptional(3,1431,2,acOut)) {
-        next.acOutputDecivolts=acOut[0]; next.acOutputDeciamps=acOut[1];
+        next.acOutputVoltageV=Telemetry::scaledReading(acOut[0],10.0f); next.acOutputCurrentA=Telemetry::scaledReading(acOut[1],10.0f);
     }
     if(!connected()) return false;
-    if(readOptional(4,1500,1,&frequency)) next.acOutputDecihertz=frequency;
+    if(readOptional(4,1500,1,&frequency)) next.acOutputFrequencyHz=Telemetry::scaledReading(frequency,10.0f);
     if(!connected()) return false;
 
     // The pack and sub-pack blocks were successfully read on the EL300 in
