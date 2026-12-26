@@ -535,7 +535,7 @@ battery/cell-group blocks were hardware-validated by the project owner on an
 ESP32-H2 Super Mini. The decoded battery and cell-group output was also
 hardware-validated under a 59 W AC load (10.00 V, 9.5–9.8 A, cell groups
 3335–3336 mV) and during mains charging (10.14–10.16 V, 73.2–73.7 A).
-The project owner confirmed that reference-based monitoring callbacks work
+Reference-based monitoring callbacks works
 on the ESP32-H2 Super Mini on 2026-12-25. The new pack current/flow output,
 the idle case and monitoring edge cases still need detailed device tests.
 The host monitoring test covers initial values,
