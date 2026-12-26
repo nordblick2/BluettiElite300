@@ -105,6 +105,7 @@ int main() {
     o.data.packTemperatureC=22;
     o.data.sensorTemperatureC[0]=22;
     o.data.sensorTemperatureC[1]=21;
+    o.data.chargeMode=BluettiElite300Telemetry::ChargeMode::Standard;
     for(unsigned i=0;i<static_cast<unsigned>(M::Count);++i)
         assert(bluetti_detail::measurementValue(o.data,static_cast<M>(i)).known);
     int tempCalls=0, sensorCalls=0;
@@ -118,6 +119,16 @@ int main() {
     assert(tempCalls==2 && sensorCalls==2);
     o.publish();
     assert(tempCalls==2 && sensorCalls==2);
+    using Mode=BluettiElite300Telemetry::ChargeMode;
+    int modeCalls=0;
+    o.data.chargeMode=Mode::Unknown;
+    o.monitor.onChange(M::ChargeMode,[&](Owner&){++modeCalls;});
+    o.publish(); assert(modeCalls==0);
+    o.data.chargeMode=Mode::Standard; o.publish(); assert(modeCalls==1);
+    o.publish(); assert(modeCalls==1);
+    o.data.chargeMode=Mode::Silent; o.publish(); assert(modeCalls==2);
+    o.data.chargeMode=Mode::Unknown; o.publish(); assert(modeCalls==3);
+    o.publish(); assert(modeCalls==3);
     int remainingCalls=0;
     o.monitor.onChange(M::RemainingTime,[&](Owner&){++remainingCalls;});
     o.publish();

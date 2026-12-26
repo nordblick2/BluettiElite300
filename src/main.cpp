@@ -15,6 +15,8 @@ constexpr const char* BLUETTI_MAC = "";
 constexpr uint32_t POLL_INTERVAL_MS = 3000;
 // Enable experimental, read-only register diagnostics in the test application.
 constexpr bool RAW_DIAGNOSTICS = true;
+// Deliberate opt-in: leave false for ordinary monitoring.
+constexpr bool ENABLE_CONTROL = false;
 
 static void printReading(const char* label, float value, const char* unit, int decimals=1) {
     if (BluettiElite300::Telemetry::hasReading(value))
@@ -26,6 +28,37 @@ static const char* flowText(BluettiElite300::Telemetry::Flow flow) {
     using Flow = BluettiElite300::Telemetry::Flow;
     return flow==Flow::Charging?"charging":flow==Flow::Discharging?"discharging":
            flow==Flow::Idle?"idle":"unknown";
+}
+static const char* chargeModeText(BluettiElite300::ChargeMode mode) {
+    using Mode=BluettiElite300::ChargeMode;
+    switch(mode) {
+        case Mode::Standard: return "standard";
+        case Mode::Silent: return "silent";
+        case Mode::Turbo: return "turbo";
+        case Mode::Custom: return "custom (read only)";
+        default: return "n/a";
+    }
+}
+static void serviceControlConsole() {
+    if(!ENABLE_CONTROL || !Serial.available()) return;
+    const int key=Serial.read();
+    bool ok;
+    using Mode=BluettiElite300::ChargeMode;
+    switch(key) {
+        case 'A': ok=bluetti.setAcOutput(true); break;
+        case 'a': ok=bluetti.setAcOutput(false); break;
+        case 'D': ok=bluetti.setDcOutput(true); break;
+        case 'd': ok=bluetti.setDcOutput(false); break;
+        case '0': ok=bluetti.setChargeMode(Mode::Standard); break;
+        case '1': ok=bluetti.setChargeMode(Mode::Silent); break;
+        case '2': ok=bluetti.setChargeMode(Mode::Turbo); break;
+        default: return;
+    }
+    printf("[CONTROL] %c: %s",key,ok?"confirmed":bluetti.errorText());
+    if(!ok && bluetti.lastError()==BluettiElite300::Error::ModbusException)
+        printf(" (Modbus 0x%02X)",unsigned(bluetti.modbusException()));
+    printf("\n");
+    fflush(stdout);
 }
 static void printMinutes(const char* label, uint16_t value) {
     if (BluettiElite300::Telemetry::hasReading(value))
@@ -55,6 +88,9 @@ void setup() {
     printf("Searching for Elite 300 ...\n");
     fflush(stdout);
     bluetti.setRawDiagnostics(RAW_DIAGNOSTICS);
+    bluetti.setControlEnabled(ENABLE_CONTROL);
+    if(ENABLE_CONTROL)
+        printf("Control console: A/a AC ON/OFF, D/d DC ON/OFF, 0 standard, 1 silent, 2 turbo\n");
     bluetti.setDebug(true); // Print handshake diagnostics; set false for normal operation.
     if (!bluetti.begin(BLUETTI_MAC, POLL_INTERVAL_MS)) {
         printf("Startup error: %s\n", bluetti.errorText());
@@ -72,6 +108,7 @@ void loop() {
         printf("DC/PV input: %.0f W\n", double(d.dcInputW));
         printf("AC output:    %.0f W (%s)\n", double(d.acOutputW), d.acOn?"ON":"OFF");
         printf("DC output:    %.0f W (%s)\n", double(d.dcOutputW), d.dcOn?"ON":"OFF");
+        printf("AC charge mode: %s\n",chargeModeText(d.chargeMode));
         printf("Power balance: %+.0f W\n", double(d.netPowerW()));
         using Flow = BluettiElite300::Telemetry::Flow;
         printf("Power flow: %s\n", flowText(d.flow));
@@ -130,6 +167,7 @@ void loop() {
         fflush(stdout);
     }
 
+    serviceControlConsole();
     static uint32_t lastErrorLog = 0;
     if (!bluetti.fresh() && millis() - lastErrorLog >= 5000) {
         lastErrorLog = millis();

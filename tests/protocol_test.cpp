@@ -23,6 +23,23 @@ int main() {
     assert(parseRead(response,sizeof(response),2,&result)==-1);
     uint8_t ex[]={1,0x83,2,0,0}; finish(ex,sizeof(ex));
     assert(parseRead(ex,sizeof(ex),1,&result)==2);
+    // FC06 write/echo and permission allowlist (no hardware writes).
+    uint8_t write[8]; makeWrite(2011,1,write);
+    const uint8_t writeExpected[]={1,6,0x07,0xdb,0,1,0x39,0x45};
+    assert(memcmp(write,writeExpected,8)==0);
+    assert(parseWrite(write,8,2011,1)==0);
+    assert(parseWrite(write,8,2012,1)==-1 && parseWrite(write,8,2011,0)==-1);
+    assert(parseWrite(write,7,2011,1)==-1 && parseWrite(nullptr,8,2011,1)==-1);
+    write[7]^=1; assert(parseWrite(write,8,2011,1)==-1);
+    makeWrite(2020,2,write); assert(parseWrite(write,8,2020,2)==0);
+    write[0]=2; finish(write,8); assert(parseWrite(write,8,2020,2)==-1);
+    uint8_t writeEx[]={1,0x86,3,0,0}; finish(writeEx,5);
+    assert(parseWrite(writeEx,5,2011,1)==3);
+    writeEx[1]=0x83; finish(writeEx,5); assert(parseWrite(writeEx,5,2011,1)==-1);
+    assert(validControlWrite(2011,0) && validControlWrite(2012,1));
+    assert(validControlWrite(2020,0) && validControlWrite(2020,1) && validControlWrite(2020,2));
+    assert(!validControlWrite(2011,2) && !validControlWrite(2020,4) &&
+           !validControlWrite(2020,65535) && !validControlWrite(2013,1));
     uint8_t k[]={0x2a,0x2a,1,4,0x11,0x22,0x33,0x44,0,0xaf};
     assert(validKex(k,sizeof(k)));
     k[5]^=1; assert(!validKex(k,sizeof(k)));
@@ -52,5 +69,5 @@ int main() {
     assert(encryptedSize(134,false)==146);
     assert(encryptedSize(16,true)==22);
     assert(encryptedSize(17,true)==38);
-    puts("CRC, FC3, exception, checksum, AES frame sizes: OK");
+    puts("CRC, FC3/FC6, exception, checksum, AES frame sizes: OK");
 }

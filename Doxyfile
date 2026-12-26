@@ -1,6 +1,6 @@
 # Generate from the repository root using: doxygen Doxyfile
 PROJECT_NAME           = "BluettiElite300"
-PROJECT_BRIEF          = "Read-only ESP32 BLE telemetry API"
+PROJECT_BRIEF          = "ESP32 BLE telemetry and opt-in control API"
 OUTPUT_LANGUAGE        = English
 OUTPUT_DIRECTORY       = .pio
 INPUT                  = README.md lib/BluettiElite300/src

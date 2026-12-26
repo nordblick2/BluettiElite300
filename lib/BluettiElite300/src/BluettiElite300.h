@@ -12,9 +12,9 @@
 #include <string>
 
 /**
- * @brief Read-only local BLE client for the Bluetti Elite 300.
+ * @brief Local BLE client for the Bluetti Elite 300.
  * @details Discovers, authenticates and reads Modbus FC3 telemetry without cloud
- * services or register writes. Call all public methods from one application task.
+ * services. AC/DC and charging mode controls require explicit opt-in. Call all public methods from one application task.
  * @warning Callbacks execute synchronously; do not initiate BLE I/O, block or
  * destroy the reader from a callback.
  */
@@ -24,6 +24,8 @@ public:
      * @brief Value-type snapshot of the latest telemetry.
      */
     using Telemetry = BluettiElite300Telemetry;
+    /// @brief Typed AC charging mode.
+    using ChargeMode = Telemetry::ChargeMode;
     /**
      * @brief Identifiers for measurement-change events.
      */
@@ -38,7 +40,7 @@ public:
     enum class Error {
         None, NotStarted, NoDevice, MultipleDevices, Connect, Gatt, Subscribe,
         HandshakeTimeout, HandshakeInvalid, Crypto, WrongModel, Disconnected,
-        Write, Timeout, InvalidResponse, ModbusException, InvalidValue, QueueOverflow
+        Write, Timeout, InvalidResponse, ModbusException, InvalidValue, QueueOverflow, ControlDisabled, ControlNotConfirmed
     };
 
     /**
@@ -83,16 +85,47 @@ public:
      * @note Retry backoff and callback reentrancy protection still apply.
      */
     bool pollNow();
-    // Read a contiguous block; maximum 60 registers. No FC6/write API.
+    // Read a contiguous block; maximum 60 registers.
     /**
      * @brief Read contiguous Modbus FC3 holding registers over the established secure session.
      * @param address First 16-bit register address.
      * @param count Number of registers (1–60); range must not overflow.
      * @param out Caller-owned buffer of at least count host-order 16-bit words.
      * @return True when the validated response populates out; false otherwise.
-     * @note Transport/response failures invalidate the session. No write operation is exposed.
+     * @note Transport/response failures invalidate the session. Only the typed control functions expose writes.
      */
     bool readRegisters(uint16_t address, uint16_t count, uint16_t* out);
+    /**
+     * @brief Explicitly allow or disable typed control commands (disabled by default).
+     * @param enabled True to allow AC/DC and charge-mode writes.
+     * @note This local opt-in is retained across begin/end. It does not grant device permissions.
+     */
+    void setControlEnabled(bool enabled) { controlEnabled_=enabled; }
+    /** @brief Check whether the application has opted into controls.
+     * @return True if typed write commands are allowed.
+     */
+    bool controlEnabled() const { return controlEnabled_; }
+    /**
+     * @brief Set the AC output enable state (register 2011).
+     * @param enabled Desired state.
+     * @return True only when the device confirms the requested state by readback.
+     * @note Requires an active usable session and local opt-in; call outside callbacks. The next update() publishes a fresh snapshot.
+     */
+    bool setAcOutput(bool enabled);
+    /**
+     * @brief Set the DC output enable state (register 2012).
+     * @param enabled Desired state.
+     * @return True only when the device confirms the requested state by readback.
+     * @note Requires an active usable session and local opt-in; call outside callbacks. The next update() publishes a fresh snapshot.
+     */
+    bool setDcOutput(bool enabled);
+    /**
+     * @brief Set AC charging mode (register 2020).
+     * @param mode Standard, Silent or Turbo; Custom and Unknown are rejected.
+     * @return True only when the requested mode is confirmed by readback.
+     * @note Requires an active usable session and local opt-in; call outside callbacks. The next update() publishes a fresh snapshot.
+     */
+    bool setChargeMode(ChargeMode mode);
     /**
      * @brief Stop polling and release the BLE client and receive queue.
      * @note A previously usable session emits onDisconnect(); data becomes invalid. Registrations survive restart. Calls during callbacks are ignored.
@@ -422,6 +455,12 @@ public:
      */
     bool onChangeSensorTemperatures(ChangeCallback cb) { return onChange(MeasurementType::SensorTemperatures,std::move(cb)); }
 
+    /** @brief Monitor the reported AC charging mode.
+     * @param cb Callable accepting BluettiElite300&, or nullptr to remove.
+     * @return True if registration succeeds.
+     */
+    bool onChangeChargeMode(ChangeCallback cb) { return onChange(MeasurementType::ChargeMode,std::move(cb)); }
+
     /**
      * @brief Get the last operation or transport error.
      * @return Current error category; None indicates success.
@@ -455,6 +494,7 @@ private:
     bool started_ = false, challenged_ = false, ready_ = false;
     bool debug_ = false;
     bool rawDiagnostics_ = false;
+    bool controlEnabled_ = false;
     uint16_t disabledOptional_ = 0;
     uint8_t diagnosticIndex_ = 0;
     bool firstPoll_ = true, retrying_ = false;
@@ -526,6 +566,14 @@ private:
      * @return True if the required readings were validated.
      */
     bool poll();
+    /**
+     * @brief Transmit one allowlisted FC06 command, validate echo and read back.
+     * @param address Control register address.
+     * @param value Requested register value.
+     * @return True if a readback confirms the requested register value.
+     * @note Never retransmits the write; schedules a fresh snapshot after an attempted write.
+     */
+    bool writeControl(uint16_t address, uint16_t value);
     /**
      * @brief Execute a validated Modbus read, optionally tolerating CRC-checked exceptions.
      * @param address First register address.

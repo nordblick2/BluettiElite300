@@ -9,6 +9,11 @@ static bool near(double a,double b,double tolerance=0.0001) { return std::fabs(a
 int main() {
     using T = BluettiElite300Telemetry;
     T d;
+    using Mode=T::ChargeMode;
+    assert(d.chargeMode==Mode::Unknown);
+    assert(T::decodeChargeMode(0)==Mode::Standard && T::decodeChargeMode(1)==Mode::Silent);
+    assert(T::decodeChargeMode(2)==Mode::Turbo && T::decodeChargeMode(4)==Mode::Custom);
+    assert(T::decodeChargeMode(3)==Mode::Unknown && T::decodeChargeMode(0xffff)==Mode::Unknown);
     assert(!d.valid && !d.energyValid && !d.homeRaw.valid && !d.packRaw.valid);
     assert(d.remainingMinutes()==T::NoReading && !d.gridStatusKnown());
     static_assert(std::is_same<decltype(d.acInputW),float>::value,"Watts must be float");

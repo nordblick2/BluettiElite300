@@ -3,7 +3,8 @@
 A small, local Arduino C++ project. The reusable `Bluetti Elite 300` class
 discovers the power station, establishes an encrypted BLE session and reads
 telemetry using Modbus FC3. The test application prints each new snapshot
-using `printf()`. No cloud, Wi-Fi, MQTT or Modbus write commands are required.
+using `printf()`. No cloud, Wi-Fi or MQTT is required. Monitoring remains
+read-only by default; typed AC/DC output and charging-mode control is opt-in.
 
 ## Getting started
 
@@ -165,6 +166,73 @@ void loop() {
 Call all methods from a single Arduino task. Scanning, connecting, handshaking
 and polling are blocking. The poll interval starts after a completed poll.
 
+### Optional BLE control (experimental on EL300)
+
+The default is read-only. Explicitly enable controls and wait for a usable
+session (successful `update()` or `pollNow()`) before calling a setter.
+Run these commands only in the application task, outside measurement and
+lifecycle callbacks. Select the intended device by MAC if more than one
+is available.
+
+```cpp
+// Explicit opt-in; no write is sent by this call.
+bluetti.setControlEnabled(true);
+
+// Run only in response to an explicit application/user action,
+// after the first successful telemetry poll.
+bool ok = bluetti.setAcOutput(true);
+// Other available commands:
+// bluetti.setDcOutput(false);
+// bluetti.setChargeMode(BluettiElite300::ChargeMode::Silent);
+
+if (!ok) {
+    printf("Control failed: %s\n", bluetti.errorText());
+}
+```
+
+| Setter | Modbus register | Allowed values |
+|---|---:|---|
+| `setAcOutput(bool)` | 2011 | 0 = off, 1 = on |
+| `setDcOutput(bool)` | 2012 | 0 = off, 1 = on |
+| `setChargeMode(ChargeMode)` | 2020 | 0 = Standard, 1 = Silent, 2 = Turbo |
+
+Each setter sends at most one encrypted FC06 write, validates the CRC and
+exact register/value echo (or a Modbus exception), waits 500 ms for the
+device to commit the change, then performs up to four readbacks. Success
+means a readback matched the requested value, not just an echo. There is
+no generic public write method and no automatic write replay on reconnect.
+A false return can mean a command was applied but could not be verified;
+check the device/next published snapshot before deciding whether to retry.
+A failed command does not mean the requested state is safely unchanged.
+
+The old snapshot becomes invalid once a write is attempted; the next
+`update()` polls immediately and publishes a complete new snapshot.
+The usual `onChangeAcOutputEnabled()`, `onChangeDcOutputEnabled()` and
+`onChangeChargeMode()` callbacks report confirmed telemetry changes during
+that poll, not during the command. `chargeMode` is read from optional
+register 2020; unknown values are unavailable. `Custom` (4) is treated as
+a provisional read-only value, and cannot be selected by the setter.
+Silent mode affects AC charging of the power station, not the fan directly.
+
+`setControlEnabled(false)` disables further writes. The local opt-in persists
+across `begin()`/`end()`; it does not change device permissions. Guest-mode
+write permission and the commit timing must be checked on the actual unit.
+Never switch outputs serving critical equipment during a test.
+
+**Interactive test:** set `ENABLE_CONTROL = true` in `src/main.cpp`,
+upload, wait for the first telemetry snapshot, then send a single character
+in the serial monitor. By default this console is disabled and no control
+commands are sent.
+
+| Key | Action |
+|---|---|
+| `A` / `a` | AC on / off |
+| `D` / `d` | DC on / off |
+| `0` / `1` / `2` | Standard / Silent / Turbo charging |
+
+The monitor prints `[CONTROL] ... confirmed` or the error and any Modbus
+exception code. Use disconnected or non-critical loads for initial tests.
+
 ### Measurement change callbacks
 
 Register a callback with `onChange(MeasurementType, callback)` or use the
@@ -245,6 +313,7 @@ do not initiate additional BLE traffic and do not require another task.
 |  | `TimeToEmpty` | `timeToEmptyMin` | `uint16_t` | min |
 |  | `RemainingTime` | `remainingMinutes()` | `uint16_t` | min |
 |  | `GridConnected` | `gridConnected()` | `bool` | — |
+|  | `ChargeMode` | `chargeMode` | `Telemetry::ChargeMode` | — |
 | AC measurements | `AcInputVoltage` | `acInputVoltageV` | `float` | V |
 |  | `AcInputCurrent` | `acInputCurrentA` | `float` | A |
 |  | `AcOutputVoltage` | `acOutputVoltageV` | `float` | V |
@@ -339,7 +408,8 @@ reading. Other optional and core reads remain enabled.
 |---|---|---|---|
 | 102 | State of charge | `uint16_t` | % |
 | 140, 142, 144, 146 | DC out, AC out, DC/PV in, AC in | `float` each | W |
-| 2011, 2012 | AC/DC output enable | `bool` each | Boolean (read only) |
+| 2011, 2012 | AC/DC output enable | `bool` each | Boolean; opt-in FC06 control |
+| 2020 | AC charging mode | `Telemetry::ChargeMode` | 0 Standard, 1 Silent, 2 Turbo; 4 Custom (read only, unverified) |
 | 110–115 | Model identity | `uint16_t[6]` (raw; not a telemetry field) | EL300, checked at connection |
 | 103 | Power-flow direction | `Telemetry::Flow` | 0 idle, 1 charging, 2 discharging; EL300 community tests |
 | 104, 105 | Time to full / empty | `uint16_t` each | Minutes; direction-specific assignments from the V2 map, verify both on your unit |
@@ -464,6 +534,9 @@ alone is not proof of its meaning, units or availability on every firmware.
   and loaded captures. Community V2 register candidates 1406/1407 may
   represent 12 V power/current, but no dedicated voltage field is confirmed
   and EL300 may not expose per-output measurements.
+- [ ] **BLE controls (v0.3.0):** hardware-test FC06 AC/DC output and
+  charging-mode writes with a non-critical or disconnected load. Verify
+  guest-mode permissions, readback settling time and callback behavior.
 - [ ] **Low-load power flow:** under 27–34 W DC output with no input,
   registers 103 and 6009 initially both reported idle (0); after the
   34 W load had been observed, both changed to discharging (2). The
@@ -510,7 +583,7 @@ alone is not proof of its meaning, units or availability on every firmware.
   confirmed a successful end()/begin() cycle on the H2, with the restart
   requested in a callback and executed outside callback dispatch.
 
-No writes, fault injection, or battery disassembly are required. Individual
+No writes are required for monitoring or decoding tests; fault injection and battery disassembly are not required. Individual
 parallel-cell voltages are not assumed to be available: three series cell-group
 voltages are already decoded.
 

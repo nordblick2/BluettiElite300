@@ -70,6 +70,43 @@ inline int parseRead(const uint8_t* p, size_t n, uint16_t count, uint16_t* out) 
     return 0;
 }
 /**
+ * @brief Check the EL300 control allowlist; arbitrary Modbus writes are not supported.
+ * @param address Register address.
+ * @param value Requested register value.
+ * @return True only for AC/DC switches and standard/silent/turbo charge modes.
+ */
+inline bool validControlWrite(uint16_t address, uint16_t value) {
+    return ((address==2011 || address==2012) && value<=1) ||
+           (address==2020 && value<=2);
+}
+/**
+ * @brief Build an eight-byte Modbus FC06 write-single-register request.
+ * @param address Register address.
+ * @param value Register value.
+ * @param p Destination request including CRC.
+ */
+inline void makeWrite(uint16_t address, uint16_t value, uint8_t (&p)[8]) {
+    makeRead(address,value,p);
+    p[1]=6;
+    const uint16_t crc=crc16(p,6);
+    p[6]=crc; p[7]=crc>>8;
+}
+/**
+ * @brief Verify the complete FC06 echo or a CRC-checked exception.
+ * @param p Received plaintext.
+ * @param n Received length.
+ * @param address Expected register address.
+ * @param value Expected value.
+ * @return 0 for an exact echo, positive Modbus exception, -1 for malformed/mismatched response.
+ */
+inline int parseWrite(const uint8_t* p, size_t n, uint16_t address, uint16_t value) {
+    if(!p || (n!=5 && n!=8) || p[0]!=1 ||
+       crc16(p,n-2)!=(uint16_t(p[n-1])<<8 | p[n-2])) return -1;
+    if(n==5 && p[1]==0x86 && p[2]) return p[2];
+    if(n!=8 || p[1]!=6 || be16(p+2)!=address || be16(p+4)!=value) return -1;
+    return 0;
+}
+/**
  * @brief Calculate the AES-padded wire-frame size.
  * @param plain Plaintext length in bytes.
  * @param secure True to include the four-byte session seed.

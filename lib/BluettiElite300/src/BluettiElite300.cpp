@@ -588,6 +588,61 @@ bool BluettiElite300::handshake() {
     trace("KEX complete after %lu ms",(unsigned long)(millis()-start));
     return true;
 }
+bool BluettiElite300::setAcOutput(bool enabled) {
+    return writeControl(2011,enabled?1:0);
+}
+bool BluettiElite300::setDcOutput(bool enabled) {
+    return writeControl(2012,enabled?1:0);
+}
+bool BluettiElite300::setChargeMode(ChargeMode mode) {
+    return writeControl(2020,static_cast<uint16_t>(mode));
+}
+bool BluettiElite300::writeControl(uint16_t address,uint16_t value) {
+    // A callback must never initiate nested transport I/O.
+    if(monitor_.dispatching()) return false;
+    exception_=0;
+    if(!controlEnabled_) {error_=Error::ControlDisabled;return false;}
+    if(!validControlWrite(address,value)) {error_=Error::InvalidValue;return false;}
+    if(!started_) {error_=Error::NotStarted;return false;}
+    if(!connected() || !monitor_.sessionActive()) {
+        error_=Error::Disconnected;return false;
+    }
+    // A lost response can mean the write was applied. Never blindly resend it.
+    // Invalidate the previous snapshot and ensure the next update polls immediately.
+    firstPoll_=true;
+    data_.valid=false;
+    delay(CommandGap);
+    uint8_t command[8];
+    makeWrite(address,value,command);
+    auto wire=wrap(Bytes(command,command+8),true);
+    if(wire.empty()) return fail(Error::Crypto);
+    if(!send(wire)) return fail(Error::Write);
+    Bytes reply;
+    if(!nextFrame(reply,ReadMs)) return fail(error_);
+    auto plain=unwrap(reply,true);
+    int status=parseWrite(plain.data(),plain.size(),address,value);
+    if(status>0) {
+        exception_=uint8_t(status);error_=Error::ModbusException;return false;
+    }
+    if(status<0) return fail(Error::InvalidResponse);
+    // Community captures show a roughly 400 ms commit lag after the write echo.
+    // Retry only reads, not writes, for a bounded settling window.
+    delay(500);
+    for(unsigned attempt=0;attempt<4;++attempt) {
+        uint16_t actual=0;
+        if(!readRegistersImpl(address,1,&actual,true)) return false;
+        if(actual==value) {
+            // A successful explicit mode readback can re-enable a previously
+            // rejected optional mode poll, e.g. after device permissions change.
+            if(address==2020) disabledOptional_ &= uint16_t(~(1u<<11));
+            error_=Error::None;
+            return true;
+        }
+        if(attempt<3) delay(200);
+    }
+    error_=Error::ControlNotConfirmed;
+    return false;
+}
 bool BluettiElite300::readRegisters(uint16_t address,uint16_t count,uint16_t* out) {
     if(monitor_.dispatching()) return false;
     return readRegistersImpl(address,count,out,false);
@@ -671,6 +726,11 @@ bool BluettiElite300::poll() {
     if(next.subPackRaw.valid) next.decodeSubPack(next.subPackRaw.words);
     if(!connected()) return false;
 
+    // A rejected optional charge-mode read does not disable telemetry.
+    uint16_t chargeMode;
+    if(readOptional(11,2020,1,&chargeMode)) next.chargeMode=Telemetry::decodeChargeMode(chargeMode);
+    if(!connected()) return false;
+
     // Rotate the remaining experimental blocks. Do not assign guessed units.
     if(rawDiagnostics_) {
         switch(diagnosticIndex_) {
@@ -704,6 +764,8 @@ const char* BluettiElite300::errorText() const {
     case Error::ModbusException:return "Modbus exception";
     case Error::InvalidValue:return "Invalid argument or telemetry value";
     case Error::QueueOverflow:return "BLE notification queue overflow";
+    case Error::ControlDisabled:return "Control commands disabled";
+    case Error::ControlNotConfirmed:return "Control state not confirmed by readback";
     }
     return "Unknown error";
 }

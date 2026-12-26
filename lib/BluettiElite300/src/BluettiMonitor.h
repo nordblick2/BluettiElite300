@@ -16,7 +16,7 @@ enum class BluettiMeasurementType : uint8_t {
     BatteryVoltage, BatteryCurrent, BatteryPower, PackVoltage, PackCurrent, PackFlow,
     PackSoc, PackSoh, PackTemperatureRaw, CellGroups, CellTemperatureRaw,
     DcOutputEnergy, AcOutputEnergy, DcChargeEnergy, AcChargeEnergy,
-    PackTemperature, SensorTemperatures,
+    PackTemperature, SensorTemperatures, ChargeMode,
     Count
 };
 /**
@@ -116,6 +116,7 @@ inline MonitoredValue measurementValue(const BluettiElite300Telemetry& d, Measur
         return {a || b, (int64_t(uint16_t(d.sensorTemperatureC[0]))<<16) |
             uint16_t(d.sensorTemperatureC[1])};
     }
+    case M::ChargeMode: return {d.chargeMode!=BluettiElite300Telemetry::ChargeMode::Unknown,static_cast<int64_t>(d.chargeMode)};
     case M::Count: break;
     }
     return {false,0};

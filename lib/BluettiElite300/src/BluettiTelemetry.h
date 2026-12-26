@@ -26,6 +26,15 @@ struct BluettiElite300Telemetry {
      * @brief Operating direction as reported by the system or pack.
      */
     enum class Flow : uint8_t { Idle, Charging, Discharging, Unknown };
+    /** @brief Reported AC charging mode; Custom is read-only and unverified on EL300. */
+    enum class ChargeMode : uint16_t { Standard=0, Silent=1, Turbo=2, Custom=4, Unknown=0xffff };
+    /** @brief Decode register 2020; unrecognised values become Unknown.
+     * @param word Raw register.
+     * @return Recognised mode or Unknown.
+     */
+    static ChargeMode decodeChargeMode(uint16_t word) {
+        return (word<=2 || word==4) ? static_cast<ChargeMode>(word) : ChargeMode::Unknown;
+    }
     /**
      * @brief Raw register block with an independent validity flag.
      * @note N is the number of 16-bit host-order words.
@@ -42,6 +51,7 @@ struct BluettiElite300Telemetry {
     float dcOutputW = 0; ///< DC output power (W), register 140.
     float acOutputW = 0; ///< AC output power (W), register 142.
     bool acOn = false; ///< AC output enable state, register 2011.
+    ChargeMode chargeMode = ChargeMode::Unknown; ///< Optional AC charging mode (register 2020).
     bool dcOn = false; ///< DC output enable state, register 2012.
     uint32_t updatedMs = 0; ///< Publication timestamp from millis(), in milliseconds.
     bool valid = false; ///< True for a successfully published core snapshot.
