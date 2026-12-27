@@ -608,6 +608,62 @@ The KEX checksum, ECDSA peer signature, device model, Modbus CRC and frame
 lengths must all validate. The original core telemetry was successfully read
 on an ESP32-H2 Super Mini using this configuration.
 
+## Troubleshooting
+
+### `Crypto/signature verification failed` with `mbedTLS rc=-16`
+
+If debug logging shows a valid V2 challenge and peer-frame checksum, followed
+by `KEX signature split 32/32: mbedTLS rc=-16`, the error is
+`MBEDTLS_ERR_MPI_ALLOC_FAILED` (-0x0010). mbedTLS failed to allocate memory
+during the elliptic-curve signature verification; this is not evidence of
+a wrong key or an invalid signature.
+
+An ESP32-S3 with PSRAM can still run out of internal RAM. Depending on the
+SDK allocation configuration, mbedTLS may allocate its working memory from
+internal RAM. Check both free memory and the largest contiguous block before
+`begin()` and `update()` or `pollNow()`, especially after other libraries
+have been initialised:
+
+```cpp
+#include <esp_heap_caps.h>
+#include <cstdio>
+
+void logMemory() {
+    constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    printf("Internal free: %u bytes\n",
+           unsigned(heap_caps_get_free_size(caps)));
+    printf("Internal largest: %u bytes\n",
+           unsigned(heap_caps_get_largest_free_block(caps)));
+    printf("PSRAM free: %u bytes\n",
+           unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)));
+}
+```
+
+**Verified integration fix:** on a Waveshare ESP32-S3-Touch-LCD-4.3
+(800 × 480 RGB565, 8 MB PSRAM, Arduino-ESP32 3.1.1 with the project's
+pinned display-driver patches, LVGL 8.4.0, EEZ and NimBLE-Arduino 2.5.1),
+LVGL's heap already used PSRAM, but its two 20-line draw buffers occupied
+64,000 bytes of internal RAM. With avoid-tearing mode disabled, moving just
+those draw buffers to PSRAM in `lvgl_v8_port.h` resolved the handshake error:
+
+```cpp
+#define LVGL_PORT_BUFFER_MALLOC_CAPS (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+#define LVGL_PORT_BUFFER_SIZE_HEIGHT (20)
+#define LVGL_PORT_BUFFER_NUM         (2)
+```
+
+No changes to the crypto verification, Arduino core or display drivers
+were required. This is a project-specific example: not every display or
+DMA buffer can use PSRAM. Check your driver requirements before moving
+buffers, and verify display stability and reconnects after changing the
+allocation. If PSRAM is unsuitable for a particular draw buffer, reducing
+the buffer size or count may free internal RAM at a performance cost.
+Do not bypass signature verification or blindly increase task stack sizes
+to address an allocation failure.
+
+Further reading: [ESP-IDF heap memory debugging](https://docs.espressif.com/projects/esp-idf/en/release-v5.1/esp32h2/api-reference/system/heap_debug.html)
+and [ESP32-S3 mbedTLS memory allocation configuration](https://docs.espressif.com/projects/esp-idf/en/v5.3/esp32s3/api-reference/kconfig.html#config-mbedtls-mem-alloc-mode).
+
 ## API documentation (Doxygen)
 
 All library methods have English Doxygen-compatible documentation, including
